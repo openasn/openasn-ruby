@@ -15,7 +15,7 @@ module OpenASN
     Family = Struct.new(:base, :vpn, :dc, :relay, keyword_init: true)
 
     attr_reader :v4, :v6, :orgs, :overlays, :build_id, :build_ts, :loaded_at,
-                :origin, :tier_b_status, :record_counts
+                :origin, :tier_b_status, :record_counts, :provenance
 
     # Build from the best available data:
     #   1. data_dir artifacts (downloaded by the updater) when present+valid
@@ -111,6 +111,7 @@ module OpenASN
       @recipe_orgs = recipe_orgs
       @overlays = overlays.freeze
       @build_id = manifest["build_id"]
+      @provenance = Snapshot.provenance_from(manifest)
       @build_ts = v4_parsed[:build_ts]
       @loaded_at = Time.now.utc
       @origin = origin
@@ -149,6 +150,20 @@ module OpenASN
     end
 
     def family(fam) = fam == :ipv4 ? @v4 : @v6
+
+    # Where this build came from, as its manifest.json states it: the data
+    # and pipeline commits, the RouteViews RIB slot, and each upstream source
+    # (url, license, fetched_at) keyed by id. Older manifests (and the seed)
+    # lack some of it; missing values are nil, sources an empty Hash.
+    def self.provenance_from(manifest)
+      producer = manifest["export_producer"] || {}
+      {
+        data_repo_commit: producer["data_repo_commit"],
+        pipeline_repo_commit: producer["pipeline_repo_commit"],
+        routeviews_rib_slot_utc: manifest.dig("stats", "routeviews", "rib_slot_utc"),
+        sources: (manifest["sources"] || []).to_h { |src| [src["id"], src.slice("url", "license", "fetched_at").freeze] }.freeze
+      }.freeze
+    end
 
     EMPTY_OVERLAYS = [].freeze
 
