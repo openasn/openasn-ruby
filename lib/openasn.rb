@@ -16,6 +16,7 @@ require_relative "openasn/result"
 require_relative "openasn/overlay_store"
 require_relative "openasn/snapshot"
 require_relative "openasn/classifier"
+require_relative "openasn/explanation"
 require_relative "openasn/dataset"
 require_relative "openasn/http_client"
 require_relative "openasn/cidr_utils"
@@ -72,6 +73,15 @@ module OpenASN
     alias check lookup
     alias [] lookup
 
+    # The evidence behind a lookup: the same Result, plus the matched range,
+    # every overlay covering the IP, which build answered, and where each
+    # rule's evidence lives (see OpenASN::Explanation). Slower than lookup
+    # and allocation-heavy by design; use it for a page or an API that shows
+    # its work, never on a request hot path. Raises like lookup.
+    def explain(ip)
+      Explanation.build(dataset.snapshot, ip, fetch_manifest: fetch_manifest)
+    end
+
     # Like lookup, but returns nil on nil/blank/unparseable input instead of
     # raising — for analytics and rendering call sites where a missing or
     # garbage IP is ordinary data (an old DB row, a stripped header), not an
@@ -117,6 +127,21 @@ module OpenASN
       newest = build_ids.filter_map { |id| Time.iso8601(id) rescue nil }.max # rubocop:disable Style/RescueModifier
       newest.nil? || (Time.now - newest) > max_age
     end
+
+    # The fetch-manifest the Tier B executor uses (data_dir copy, else the
+    # bundled seed's), for recipe URLs in explanations. nil when unreadable.
+    def fetch_manifest
+      [File.join(configuration.data_dir, "fetch-manifest.json"),
+       File.join(Snapshot::SEED_DIR, "fetch-manifest.json")].each do |path|
+        next unless File.exist?(path)
+
+        return JSON.parse(File.read(path))
+      rescue JSON::ParserError
+        next
+      end
+      nil
+    end
+    private :fetch_manifest
 
     # Test/console helper: forget configuration and loaded data.
     def reset!
