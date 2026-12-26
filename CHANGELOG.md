@@ -4,6 +4,11 @@
 
 ### Added
 
+- One warning per process when the dataset in use is the bundled seed and it
+  is more than 7 days old (`Dataset::STALE_AFTER`). That state means no
+  update has run in `data_dir`, so lookups answer from data as old as the gem
+  release. README "Keeping the data fresh" explains how to call `OpenASN.update!` at boot and
+  daily. Logged on the load path only, never per lookup.
 - `OpenASN.explain(ip)` -> `OpenASN::Explanation`: the same `Result` as
   `lookup`, plus the matched base range (with its CIDR cover), every
   canonical and Tier B overlay covering the IP, the build that answered
