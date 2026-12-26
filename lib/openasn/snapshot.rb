@@ -46,7 +46,7 @@ module OpenASN
         v4_parsed, v6_parsed = parse_pair(v4_bytes, v6_bytes, mode)
       end
 
-      orgs = load_orgs(data_dir, config)
+      orgs = load_orgs(data_dir, config, manifest)
       store = OverlayStore.new(data_dir)
       overlays = store.load(config.enabled_tier_b_source_ids, mode)
       recipe_orgs = store.load_names(config.enabled_tier_b_source_ids)
@@ -70,19 +70,25 @@ module OpenASN
       return nil unless File.exist?(v4) && File.exist?(v6)
 
       manifest = File.exist?(mf) ? JSON.parse(File.read(mf)) : {}
-      verify_manifest_hashes!(manifest, "openasn-ipv4.bin" => v4, "openasn-ipv6.bin" => v6)
-      [File.binread(v4), File.binread(v6), manifest]
+      # Verify the exact bytes to be parsed. Re-opening the paths after
+      # verification can pick up a newer release during the rename loop.
+      ipv4 = File.binread(v4)
+      ipv6 = File.binread(v6)
+      verify_manifest_hashes!(manifest, { "openasn-ipv4.bin" => ipv4, "openasn-ipv6.bin" => ipv6 }) do |bytes|
+        Digest::SHA256.hexdigest(bytes)
+      end
+      [ipv4, ipv6, manifest]
     end
 
     def self.verify_manifest_hashes!(manifest, files)
       by_name = (manifest["files"] || []).to_h { |f| [f["name"], f] }
       return if by_name.empty? # legacy/manual installs without checksums still parse through FORMAT.md.
 
-      files.each do |name, path|
+      files.each do |name, input|
         expected = by_name.dig(name, "sha256")
         raise IntegrityError, "manifest missing checksum for #{name}" if expected.to_s.empty?
 
-        actual = Digest::SHA256.file(path).hexdigest
+        actual = block_given? ? yield(input) : Digest::SHA256.file(input).hexdigest
         next if actual == expected
 
         # Updater writes manifest.json last as the commit marker. If a
@@ -94,11 +100,13 @@ module OpenASN
       end
     end
 
-    def self.load_orgs(data_dir, config)
+    def self.load_orgs(data_dir, config, manifest = {})
       path = File.join(data_dir, "openasn-orgs.bin")
       return nil unless File.exist?(path)
 
-      BinaryFormat::OrgIndex.load(path)
+      bytes = File.binread(path)
+      verify_manifest_hashes!(manifest, { "openasn-orgs.bin" => bytes }) { |body| Digest::SHA256.hexdigest(body) }
+      BinaryFormat::OrgIndex.new(bytes)
     rescue StandardError => e
       config.logger.warn("openasn: openasn-orgs.bin unusable (#{e.message}); as_org will be nil until next update")
       nil

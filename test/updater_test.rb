@@ -55,6 +55,62 @@ class UpdaterTest < Minitest::Test
       .to_return(status: 200, body: JSON.generate(manifest), headers: { "ETag" => '"m-recipes"' })
   end
 
+  def test_downloads_and_repairs_verified_attribution_when_listed
+    credits = "Fixture credits.\n"
+    manifest = JSON.parse(@manifest)
+    manifest["files"] << { "name" => "ATTRIBUTION.md", "sha256" => Digest::SHA256.hexdigest(credits) }
+    @manifest = JSON.generate(manifest)
+    stub_release!
+    stub_request(:get, "#{RELEASE}ATTRIBUTION.md").to_return(status: 200, body: credits)
+    path = File.join(@test_data_dir, "ATTRIBUTION.md")
+
+    assert_equal :updated, OpenASN.update!
+    assert_equal credits, File.binread(path)
+    File.delete(path)
+    assert_equal :updated, OpenASN.update!
+    assert_equal credits, File.binread(path)
+
+    stub_request(:get, "#{RELEASE}ATTRIBUTION.md").to_return(status: 200, body: "different")
+    assert_raises(OpenASN::IntegrityError) { OpenASN.update!(force: true) }
+    assert_equal credits, File.binread(path)
+    assert_empty Dir.glob(File.join(@test_data_dir, ".openasn-*"))
+  end
+
+  def test_a_well_formed_name_file_from_another_build_is_ignored
+    stub_release!
+    assert_equal :updated, OpenASN.update!
+    path = File.join(@test_data_dir, "openasn-orgs.bin")
+    File.binwrite(path, @orgs.sub("Fixture Residential ISP", "Changed Residential ISP"))
+
+    snapshot = OpenASN::Snapshot.build(OpenASN.configuration)
+    assert_equal :data_dir, snapshot.origin
+    assert_nil snapshot.orgs
+    assert_equal :updated, OpenASN.update!
+    assert_equal "Fixture Residential ISP", OpenASN.lookup("1.0.0.42").as_org
+  end
+
+  def test_unconditional_304_and_invalid_manifests_are_update_errors
+    stub_request(:get, "#{RELEASE}manifest.json").to_return(status: 304)
+    assert_raises(OpenASN::UpdateError) { OpenASN.update! }
+    ["[]", "not a manifest", '{"files":[null]}'].each do |body|
+      stub_request(:get, "#{RELEASE}manifest.json").to_return(status: 200, body: body)
+      assert_raises(OpenASN::UpdateError) { OpenASN.update! }
+    end
+  end
+
+  def test_new_data_directories_are_private_and_existing_permissions_survive
+    skip "POSIX permissions" if File::ALT_SEPARATOR
+
+    path = File.join(@test_data_dir, "new")
+    configure { |c| c.data_dir = path }
+    stub_release!
+    assert_equal :updated, OpenASN.update!
+    assert_equal 0, File.stat(path).mode & 0o077
+    File.chmod(0o750, path)
+    OpenASN.update!
+    assert_equal 0o750, File.stat(path).mode & 0o777
+  end
+
   def test_full_update_downloads_verifies_and_swaps
     stub_release!
 

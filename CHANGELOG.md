@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- A non-Rails process now uses a per-user cache. Explicit paths and the
+  Rails storage default stay unchanged. Refresh once after upgrading if
+  you used the old temporary folder.
+- Keep manifest-pinned release credits with downloaded data and preserve
+  exact bundled seed bytes on Windows. Verify the bytes actually parsed,
+  including the optional name file. Ignore a mismatched name file without
+  losing IP lookups.
+
 - Reject IPv4 strings ending in dots and strings with network masks in
   single address lookups. A mask used to silently change the address
   before classification.

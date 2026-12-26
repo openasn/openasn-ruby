@@ -3,6 +3,7 @@
 require "digest"
 require "fileutils"
 require "json"
+require "tmpdir"
 
 module OpenASN
   # The data refresh cycle (what OpenASN.update! / UpdateJob runs):
@@ -22,9 +23,10 @@ module OpenASN
   # (first puma worker wins; the rest skip — they'll pick up the files via
   # the freshness probe). Never raises for "someone else is updating".
   class Updater
-    CANONICAL_FILES = %w[openasn-ipv4.bin openasn-ipv6.bin openasn-orgs.bin].freeze
-    # Org names are optional richness; a release without the two artifacts is broken.
-    REQUIRED_FILES = (CANONICAL_FILES - %w[openasn-orgs.bin]).freeze
+    REQUIRED_FILES = %w[openasn-ipv4.bin openasn-ipv6.bin].freeze
+    # When a release supplies names and a credit file, verify and install
+    # them alongside the range data. Older mirrors may omit either one.
+    CANONICAL_FILES = (REQUIRED_FILES + %w[openasn-orgs.bin ATTRIBUTION.md]).freeze
 
     def initialize(config, dataset)
       @config = config
@@ -35,7 +37,7 @@ module OpenASN
 
     # -> :updated | :tier_b_only | :unchanged | :locked
     def run(force: false)
-      FileUtils.mkdir_p(@config.data_dir)
+      FileUtils.mkdir_p(@config.data_dir, mode: 0o700) unless File.directory?(@config.data_dir)
       with_lock do
         canonical_changed = refresh_canonical(force: force)
         tier_b_changed = TierB.new(@config, @http).execute(force: force)
@@ -72,11 +74,13 @@ module OpenASN
         return false
       end
       if response == :not_modified
-        repair_recipes(local) if local
+        raise UpdateError, "unexpected 304 without an intact local dataset" unless local
+
+        repair_recipes(local)
         return false
       end
 
-      manifest = JSON.parse(response.body)
+      manifest = parse_manifest(response.body)
       if local && manifest["build_id"] && manifest["build_id"] == local["build_id"]
         # Same build re-served (ETag miss, mirror change…): record the new
         # ETag, skip the canonical downloads.
@@ -85,11 +89,9 @@ module OpenASN
         return false
       end
 
-      by_name = (manifest["files"] || []).to_h { |f| [f["name"], f] }
+      by_name = manifest.fetch("files").to_h { |f| [f["name"], f] }
       downloads = CANONICAL_FILES.filter_map do |name|
         meta = by_name[name]
-        # Manifest without a required artifact = upstream problem; orgs is
-        # optional richness, the .bin artifacts are not.
         if meta.nil?
           raise UpdateError, "release manifest is missing #{name}" if REQUIRED_FILES.include?(name)
 
@@ -98,37 +100,52 @@ module OpenASN
         [name, meta]
       end
 
-      # Two-phase install: download + verify EVERYTHING first, then rename
-      # all files in one tight loop. A crash mid-download therefore can't
-      # leave a mixed set (new ipv4 + old ipv6) on disk; renames are so
-      # close together that the mixed window is effectively gone.
-      verified = downloads.map do |(name, meta)|
-        body = @http.get("#{@config.release_url}#{name}").body
-        actual = Digest::SHA256.hexdigest(body)
-        unless actual == meta["sha256"]
-          raise IntegrityError,
-                "#{name} SHA-256 mismatch (expected #{meta['sha256'][0, 12]}…, got #{actual[0, 12]}…) — " \
-                "refusing to install; previous data stays live"
-        end
+      # Stage on the same filesystem and clean up even on a failed download.
+      # Readers check the exact bytes they parse against the commit marker.
+      Dir.mktmpdir(".openasn-", @config.data_dir) do |stage|
+        verified = downloads.map do |(name, meta)|
+          download = @http.get("#{@config.release_url}#{name}")
+          raise UpdateError, "unexpected 304 for #{name}" if download == :not_modified
 
-        tmp = File.join(@config.data_dir, "#{name}.tmp")
-        File.binwrite(tmp, body)
-        [tmp, File.join(@config.data_dir, name)]
+          body = download.body
+          actual = Digest::SHA256.hexdigest(body)
+          unless actual == meta["sha256"]
+            raise IntegrityError,
+                  "#{name} SHA-256 mismatch (expected #{meta['sha256'].to_s[0, 12]}…, got #{actual[0, 12]}…) — " \
+                  "refusing to install; previous data stays live"
+          end
+
+          tmp = File.join(stage, name)
+          File.binwrite(tmp, body)
+          [tmp, File.join(@config.data_dir, name)]
+        end
+        verified.each { |(tmp, final)| File.rename(tmp, final) }
       end
-      verified.each { |(tmp, final)| File.rename(tmp, final) }
 
       refresh_recipes(by_name.dig("fetch-manifest.json", "sha256"))
 
       # Commit marker LAST: other processes treat manifest.json's mtime as
       # "new data is fully in place".
       tmp = File.join(@config.data_dir, "manifest.json.tmp")
-      File.write(tmp, response.body)
+      File.binwrite(tmp, response.body)
       File.rename(tmp, File.join(@config.data_dir, "manifest.json"))
 
       write_state(read_state.merge("manifest_etag" => response.etag,
                                    "updated_at" => Time.now.utc.iso8601))
       @logger.info("openasn: canonical data updated to build #{manifest['build_id']}")
       true
+    end
+
+    def parse_manifest(body)
+      manifest = JSON.parse(body)
+      files = manifest["files"] if manifest.is_a?(Hash)
+      unless files.is_a?(Array) && files.all? { |file| file.is_a?(Hash) && file["name"].is_a?(String) }
+        raise UpdateError, "release manifest is missing its file list"
+      end
+
+      manifest
+    rescue JSON::ParserError
+      raise UpdateError, "release manifest is not JSON"
     end
 
     # The canonical update can succeed while the recipe request failed.
@@ -186,7 +203,8 @@ module OpenASN
 
     def read_state
       path = File.join(@config.data_dir, "update-state.json")
-      File.exist?(path) ? JSON.parse(File.read(path)) : {}
+      state = JSON.parse(File.read(path)) if File.exist?(path)
+      state.is_a?(Hash) ? state : {}
     rescue JSON::ParserError
       {}
     end
