@@ -196,15 +196,37 @@ Evidence kinds:
 - `:special_range`: IANA special-purpose space. Keys `rule`, `kind`, `url`, `note`.
 - `:tier_b`: a list this server fetched. Keys `rule`, `kind`, `provider`, `url`, `fetched_at`, `note`.
 - `:override`: a sourced line in an OpenASN override file. Keys `rule`, `kind`, `asn`, `file`, `file_url`, `note`. `file_url` is pinned to the data commit the build was made from. Search the file for the ASN.
-- `:upstream`: a source named in the build's `manifest.json`. Keys `rule`, `kind`, `source`, `url`, `license`, `fetched_at`, `note`. For category rules there is also `overrides`, with links to `corrections.yml` and `eyeball_confirm.txt`, which override upstream when they list the ASN.
+- `:upstream`: a source named in the build's `manifest.json`. Keys `rule`, `kind`, `source`, `url`, `license`, `fetched_at`, `note`, and `checked_at` and `cache_status` when the build recorded its upstream checks. For category rules there is also `overrides`, with links to `corrections.yml` and `eyeball_confirm.txt`, which override upstream when they list the ASN.
 
 `network` is the artifact's base record covering the IP, so adjacent announcements with the same ASN and flags appear merged. It is nil for special ranges.
 
 **Reading dates.** In release evidence, `fetched_at` is the last full download of the source file. A successful check that found no changes keeps the old download date. A build may also reuse its previous file if an upstream request failed. For a group of files, the date is the oldest download in that group. OpenASN calculates the VPN and data center ranges from routing data and X4BNet’s hand-curated network numbers and addresses. The date alone cannot tell you when an individual range changed.
 
-For a list fetched directly by the Ruby client, `fetched_at` is the last successful refresh, including a check that found no changes. Inspect `OpenASN.dataset_info[:tier_b_status]` for errors.
+A build with [source checks](https://github.com/openasn/openasn/blob/main/FORMAT.md#source-checks) can add two fields. This example shows an unchanged input.
 
-`evidence` covers only the rules that decided. `overlay_sources` holds the same `:upstream` entry for every range in `overlays`, so an overlay that lost to another rule still names its source. `url`, `license` and `fetched_at` come from the answering build's `manifest.json` and are absent when it does not state them. Read `fetched_at` closely: a source can be older than the build, as in the example above.
+```ruby
+{ rule: :asn_category, kind: :upstream, source: "ipverse-as-metadata", # ...
+  fetched_at: "2026-11-28T02:56:08Z",  # the file was last downloaded in November
+  checked_at: "2026-12-12T15:44:35Z",  # upstream confirmed it unchanged in December
+  cache_status: "revalidated" }        # and that check was made by the build that answered
+```
+
+`checked_at` is the earliest of the files’ most recent successful checks. A check is a full download or an answer that the file had not changed, so every file of the source was confirmed with upstream at or after that time. The key is absent unless every file has a check on record. `cache_status` tells you how this build obtained the data.
+
+| `cache_status` | The build |
+|---|---|
+| `downloaded` | downloaded every file in full |
+| `revalidated` | confirmed every file with upstream, and at least one had not changed |
+| `fallback` | used a cached copy of at least one file after its request for that file failed |
+| `offline` | ran offline and requested nothing |
+| `local` | read the source from the data repository checkout |
+| `unknown` | has no record of how it obtained at least one file, or read no files for the source |
+
+Only `downloaded` and `revalidated` mean the build reached upstream for every file. With `fallback` or `offline`, a `checked_at` comes from an earlier build. A build from before these fields existed states neither key, and its explanations are unchanged. The client leaves out a `cache_status` that is not one of the six values and a `checked_at` that is not a real UTC time written like the one above. It never copies the per-file `inputs` list a manifest may carry.
+
+For a list fetched directly by the Ruby client, `fetched_at` is the last successful refresh, including a check that found no changes. Those entries have no `checked_at` or `cache_status`. Inspect `OpenASN.dataset_info[:tier_b_status]` for errors.
+
+`evidence` covers only the rules that decided. `overlay_sources` holds the same `:upstream` entry for every range in `overlays`, so an overlay that lost to another rule still names its source. `url`, `license`, `fetched_at`, `checked_at` and `cache_status` come from the answering build's `manifest.json` and are absent when it does not state them. Read `fetched_at` closely: a source can be older than the build, as in the example above.
 
 `explain` is for a result page, not a request hot path. It allocates far more than `lookup`, and `lookup` is unchanged. It cannot name the exact line of an override file, because the artifact carries the bits a line produces, not the line.
 

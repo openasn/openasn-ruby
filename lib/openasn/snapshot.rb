@@ -2,6 +2,7 @@
 
 require "digest"
 require "json"
+require "time"
 
 module OpenASN
   # An immutable, fully-loaded dataset: canonical artifacts (both address
@@ -163,16 +164,57 @@ module OpenASN
 
     # Where this build came from, as its manifest.json states it: the data
     # and pipeline commits, the RouteViews RIB slot, and each upstream source
-    # (url, license, fetched_at) keyed by id. Older manifests lack some of
-    # it; missing values are nil, sources an empty Hash.
+    # (url, license, fetched_at, and checked_at and cache_status when the
+    # build recorded them) keyed by id. Older manifests lack some of it;
+    # missing values are nil, sources an empty Hash.
     def self.provenance_from(manifest)
       producer = manifest["export_producer"] || {}
+      sources = manifest["sources"].is_a?(Array) ? manifest["sources"] : []
       {
         data_repo_commit: producer["data_repo_commit"],
         pipeline_repo_commit: producer["pipeline_repo_commit"],
         routeviews_rib_slot_utc: manifest.dig("stats", "routeviews", "rib_slot_utc"),
-        sources: (manifest["sources"] || []).to_h { |src| [src["id"], src.slice("url", "license", "fetched_at").freeze] }.freeze
+        sources: sources.each_with_object({}) do |src, result|
+          next unless src.is_a?(Hash) && src["id"].is_a?(String)
+
+          result[src["id"]] = source_provenance(src)
+        end.freeze
       }.freeze
+    end
+
+    # What a build did to obtain a source, in the words its manifest uses:
+    #   downloaded   every input was downloaded in full
+    #   revalidated  every input was confirmed with upstream, at least one unchanged
+    #   fallback     at least one input is a cached copy used after the request failed
+    #   offline      the build ran offline, nothing was requested
+    #   local        read from the data repo checkout, not over HTTP
+    #   unknown      the build holds no record for at least one input, or
+    #                read no files for the source
+    # Only the first two mean the build reached upstream for everything.
+    SOURCE_CACHE_STATUSES = %w[downloaded revalidated fallback offline local unknown].freeze
+    # The only form the build writes: ISO-8601 UTC to the second.
+    SOURCE_TIMESTAMP = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/
+
+    # One manifest source as provenance. `url`, `license` and `fetched_at`
+    # are copied as they stand. `checked_at` (the oldest last successful
+    # upstream check among the source's inputs, nil when one has none on
+    # record) and `cache_status` are copied only when well formed: a
+    # timestamp that is not a real UTC instant in the build's form, or a
+    # status outside SOURCE_CACHE_STATUSES, is left out as if the manifest
+    # had not stated it. The per-file `inputs` list is never copied.
+    def self.source_provenance(src)
+      kept = src.slice("url", "license", "fetched_at")
+      if src.key?("checked_at") && (src["checked_at"].nil? || source_timestamp?(src["checked_at"]))
+        kept["checked_at"] = src["checked_at"]
+      end
+      kept["cache_status"] = src["cache_status"] if SOURCE_CACHE_STATUSES.include?(src["cache_status"])
+      kept.freeze
+    end
+
+    def self.source_timestamp?(value)
+      value.is_a?(String) && value.match?(SOURCE_TIMESTAMP) && Time.iso8601(value).utc.iso8601 == value
+    rescue ArgumentError
+      false
     end
 
     EMPTY_OVERLAYS = [].freeze

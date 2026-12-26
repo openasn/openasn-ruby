@@ -68,6 +68,18 @@
   another rule decided. `overlays` and `evidence` keep their shape.
 - `Snapshot#provenance`, `BaseLayer#find_range`, `OverlayLayer#range_at`
   (readers used by `explain`).
+- `:upstream` entries of `OpenASN.explain`, in `evidence` and in
+  `overlay_sources`, carry `checked_at` and `cache_status` between
+  `fetched_at` and `note` when the answering build's `manifest.json` records
+  them: the build's last successful upstream check of the source, and
+  whether the build downloaded it, revalidated it, fell back to a cached
+  copy after a failed request, ran offline, read it locally or has no
+  record. `Snapshot#provenance` sources carry the same two keys. A manifest
+  without them explains byte for byte as before. A status outside the six
+  known values and a timestamp that is not a real UTC time in the form
+  `2026-12-12T15:44:35Z` are left out, and the per-file `inputs` list is
+  never copied. `fetched_at` and Tier B entries are unchanged. README
+  "Reading dates" explains each value.
 
 No verdict, precedence, `to_h` key or config change.
 
