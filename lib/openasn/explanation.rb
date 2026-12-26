@@ -62,8 +62,11 @@ module OpenASN
     # :rule, :kind, :source and :note come from this client's rule table and
     # are always present. :url, :license and :fetched_at are copied from the
     # manifest.json of the build that answered (the one in `dataset`), and a
-    # key that manifest does not state is absent, never guessed. {} when no
-    # canonical overlay covers the IP.
+    # key that manifest does not state is absent, never guessed. A build that
+    # recorded its upstream checks adds :checked_at and :cache_status between
+    # :fetched_at and :note, under the same rule (see Snapshot.source_provenance
+    # for what they mean and when a value is left out). {} when no canonical
+    # overlay covers the IP.
     attr_reader :overlay_sources
 
     # overlay_sources is optional so code that builds an Explanation with the
@@ -190,10 +193,14 @@ module OpenASN
       end
       # rubocop:enable Metrics/MethodLength
 
+      # checked_at and cache_status are the build's own record of its last
+      # upstream check, already filtered by Snapshot.source_provenance, and
+      # absent for a build that did not record them.
       def upstream(rule, provenance, source_id, note)
         src = provenance[:sources][source_id] || {}
         { rule: rule, kind: :upstream, source: source_id, url: src["url"], license: src["license"],
-          fetched_at: src["fetched_at"], note: note }.compact
+          fetched_at: src["fetched_at"], checked_at: src["checked_at"], cache_status: src["cache_status"],
+          note: note }.compact
       end
 
       def file_url(provenance, file)
