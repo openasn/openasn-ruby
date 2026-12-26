@@ -157,6 +157,7 @@ e = OpenASN.explain("2a01:300::10")
 e.result.verdict     # => :vpn (always identical to OpenASN.lookup)
 e.network            # => { first: "2a01:300::", last: "2a01:307:ffff:...", cidrs: ["2a01:300::/29"], asn: 9009 }
 e.overlays           # canonical vpn/dc ranges covering the IP, even when they did not decide
+e.overlay_sources    # same keys as e.overlays: each overlay's upstream source, licence and fetch time
 e.tier_b             # every Tier B list covering the IP: id, provider, recipe url, this server's fetched_at, range
 e.dataset            # build_id, built_at, origin, data_repo_commit, pipeline_repo_commit, routeviews_rib_slot_utc
 e.evidence           # one entry per rule in result.sources:
@@ -173,6 +174,12 @@ category rules it also links `corrections.yml` and `eyeball_confirm.txt`,
 which override upstream when they list the ASN). `network` is the artifact's
 base record covering the IP, so adjacent announcements with the same ASN and
 flags appear merged.
+
+`evidence` covers only the rules that decided. `overlay_sources` holds the
+same `:upstream` entry for every range in `overlays`, so an overlay that
+lost to another rule still names its source. `url`, `license` and
+`fetched_at` come from the answering build's `manifest.json` and are absent
+when it does not state them.
 
 `explain` is for a result page, not a request hot path: it allocates far
 more than `lookup`, and `lookup` is unchanged. It cannot name the exact line

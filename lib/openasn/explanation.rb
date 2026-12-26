@@ -12,6 +12,11 @@ module OpenASN
   # recipe URL with its fetch time, or the data repo file that holds our
   # sourced line).
   #
+  # `evidence` follows `result.sources`, so a canonical overlay that covers
+  # the IP but did not decide has no entry there. `overlay_sources` closes
+  # that gap: one :upstream entry per key of `overlays` (:vpn and/or :dc),
+  # read from the same snapshot's manifest, whichever rule won.
+  #
   # Built off the hot path on purpose: `OpenASN.lookup` stays exactly as it
   # is, and nothing here can change a verdict (it calls the same
   # Classifier). Immutable, like Result.
@@ -41,22 +46,43 @@ module OpenASN
       asn_bad_asn: ["brianhama-bad-asn-list", "ASN is on brianhama/bad-asn-list (a hosting/cloud list, not an abuse score)"]
     }.freeze
     CATEGORY_RULES = %i[asn_category isp_transit_ambiguous asn_no_category].freeze
+    # canonical overlay (a key of `overlays`) -> the client rule that cites it
+    OVERLAY_RULES = { vpn: :x4b_vpn, dc: :x4b_dc }.freeze
 
     attr_reader :result, :network, :overlays, :tier_b, :dataset, :evidence
 
-    def initialize(result:, network:, overlays:, tier_b:, dataset:, evidence:)
+    # { vpn: {...}, dc: {...} } with exactly the keys of `overlays`: for each
+    # canonical overlay covering the IP, the entry `evidence` would carry if
+    # that overlay had decided, present here whichever rule did:
+    #
+    #   { rule: :x4b_dc, kind: :upstream, source: "x4bnet-lists_vpn",
+    #     url: "https://github.com/X4BNet/lists_vpn", license: "MIT",
+    #     fetched_at: "2026-10-02T19:53:10Z", note: "inside the datacenter range overlay ..." }
+    #
+    # :rule, :kind, :source and :note come from this client's rule table and
+    # are always present. :url, :license and :fetched_at are copied from the
+    # manifest.json of the build that answered (the one in `dataset`), and a
+    # key that manifest does not state is absent, never guessed. {} when no
+    # canonical overlay covers the IP.
+    attr_reader :overlay_sources
+
+    # overlay_sources is optional so code that builds an Explanation with the
+    # original six keywords keeps working.
+    def initialize(result:, network:, overlays:, tier_b:, dataset:, evidence:, overlay_sources: {})
       @result = result
       @network = network
       @overlays = overlays
       @tier_b = tier_b
       @dataset = dataset
       @evidence = evidence
+      @overlay_sources = overlay_sources
       freeze
     end
 
+    # New keys are only ever added at the end.
     def to_h
       { result: result.to_h, network: network, overlays: overlays, tier_b: tier_b,
-        dataset: dataset, evidence: evidence }
+        dataset: dataset, evidence: evidence, overlay_sources: overlay_sources }
     end
 
     def to_json(*args) = to_h.to_json(*args)
@@ -80,14 +106,16 @@ module OpenASN
         layers = snapshot.family(family)
         base = special ? nil : layers.base.find_range(ip_int)
         tier_b = special ? [] : tier_b_hits(snapshot, family, ip_int, recipes)
+        overlays = special ? {} : canonical_overlays(layers, family, ip_int)
 
         new(
           result: result,
           network: base && network_for(family, base),
-          overlays: special ? {} : canonical_overlays(layers, family, ip_int),
+          overlays: overlays,
           tier_b: tier_b,
           dataset: dataset_for(snapshot, provenance),
-          evidence: result.sources.map { |rule| evidence_for(rule, family, result, provenance, tier_b) }
+          evidence: result.sources.map { |rule| evidence_for(rule, family, result, provenance, tier_b) },
+          overlay_sources: overlay_sources_for(overlays, provenance)
         )
       end
 
@@ -100,6 +128,15 @@ module OpenASN
       def canonical_overlays(layers, family, ip_int)
         { vpn: layers.vpn.range_at(ip_int), dc: layers.dc.range_at(ip_int) }
           .compact.transform_values { |(f, l)| { first: addr(family, f), last: addr(family, l) } }
+      end
+
+      # Keyed like `overlays` and built by the same `upstream` as `evidence`,
+      # so the entry of an overlay that decided equals its evidence entry.
+      def overlay_sources_for(overlays, provenance)
+        overlays.to_h do |layer, _range|
+          rule = OVERLAY_RULES.fetch(layer)
+          [layer, upstream(rule, provenance, *UPSTREAM_RULES.fetch(rule))]
+        end
       end
 
       def tier_b_hits(snapshot, family, ip_int, recipes)

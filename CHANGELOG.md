@@ -51,6 +51,10 @@
   (build id, data and pipeline commits, RouteViews RIB slot from
   `manifest.json`), and per rule in `sources` where its evidence lives.
   Off the hot path; `lookup`, `Result` and `Result#to_h` are unchanged.
+- `Explanation#overlay_sources`, also the last key of `Explanation#to_h`:
+  for each canonical overlay in `overlays` (`:vpn`, `:dc`), the `:upstream`
+  evidence from the answering build's `manifest.json`, including when
+  another rule decided. `overlays` and `evidence` keep their shape.
 - `Snapshot#provenance`, `BaseLayer#find_range`, `OverlayLayer#range_at`
   (readers used by `explain`).
 

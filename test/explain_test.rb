@@ -75,6 +75,87 @@ class ExplainTest < Minitest::Test
     assert_equal({ first: "1.0.21.0", last: "1.0.21.255" }, e.overlays[:dc])
   end
 
+  # overlay_sources: the upstream behind each canonical overlay in `overlays`,
+  # whichever rule decided. X4B_DC is the whole entry, as documented.
+  X4B_DC = { rule: :x4b_dc, kind: :upstream, source: "x4bnet-lists_vpn", url: "https://github.com/X4BNet/lists_vpn",
+             license: "MIT", fetched_at: "2026-10-02T19:53:10Z",
+             note: "inside the datacenter range overlay built from X4BNet's hand-curated lists" }.freeze
+
+  def test_overlay_sources_cite_the_overlay_that_did_not_decide
+    e = explain("1.0.21.200") # the vpn overlay decides; the dc overlay covers the IP too
+
+    assert_equal [:x4b_vpn], e.result.sources
+    assert_equal %i[vpn dc], e.overlay_sources.keys
+    assert_equal e.evidence.first, e.overlay_sources[:vpn]
+    assert_equal X4B_DC, e.overlay_sources[:dc]
+  end
+
+  def test_overlay_sources_survive_a_tier_b_win
+    e = explain("1.0.30.10") # Apple relay list decides over the dc overlay
+
+    assert_equal [:apple_private_relay], e.result.sources
+    assert_equal :tier_b, e.evidence.first[:kind]
+    assert_equal({ dc: X4B_DC }, e.overlay_sources)
+  end
+
+  def test_overlay_sources_survive_an_asn_rule_win_on_ipv6
+    FixtureData.write_artifact(File.join(@test_data_dir, "openasn-ipv6.bin"),
+                               family: :ipv6, base: FixtureData.base_rows_v6,
+                               dc: [FixtureData.range("2001:db8:3::/64")])
+    OpenASN.dataset.reload!
+    e = explain("2001:db8:3::1") # the vpn_provider ASN flag (rule 6) outranks the dc overlay (rule 9)
+
+    assert_equal [:asn_vpn_provider], e.result.sources
+    assert_equal :override, e.evidence.first[:kind]
+    assert_equal({ dc: { first: "2001:db8:3::", last: "2001:db8:3:0:ffff:ffff:ffff:ffff" } }, e.overlays)
+    assert_equal({ dc: X4B_DC }, e.overlay_sources)
+  end
+
+  def test_overlay_sources_have_exactly_the_keys_of_overlays
+    %w[1.0.0.1 1.0.8.20 1.0.13.1 1.0.20.5 1.0.21.1 1.0.21.200 1.0.30.10 1.0.31.5 1.0.31.20 1.0.32.1 1.0.33.7
+       100.64.0.1 2001:db8:1::1 ::1].each do |ip|
+      e = explain(ip)
+
+      assert_equal e.overlays.keys, e.overlay_sources.keys, ip
+    end
+    assert_equal({}, explain("1.0.8.20").overlay_sources)
+    assert_equal({}, explain("100.64.0.1").overlay_sources)
+  end
+
+  # What the client's rule table alone can say about the dc overlay.
+  X4B_DC_UNSOURCED = X4B_DC.slice(:rule, :kind, :source, :note).freeze
+
+  def test_overlay_sources_omit_what_the_manifest_does_not_state
+    write_manifest(sources: [{ id: "x4bnet-lists_vpn", url: "https://github.com/X4BNet/lists_vpn", license: "MIT",
+                               fetched_at: nil }])
+    OpenASN.dataset.reload!
+    assert_equal X4B_DC.except(:fetched_at), explain("1.0.30.10").overlay_sources[:dc]
+
+    write_manifest(sources: [{ id: "routeviews", url: "https://www.routeviews.org/", license: "CC-BY-4.0",
+                               fetched_at: "2026-12-12T15:42:47Z" }])
+    OpenASN.dataset.reload!
+    assert_equal X4B_DC_UNSOURCED, explain("1.0.30.10").overlay_sources[:dc]
+  end
+
+  def test_overlay_sources_without_a_manifest_claim_no_url_licence_or_date
+    File.delete(File.join(@test_data_dir, "manifest.json")) # a hand-installed data_dir
+    OpenASN.dataset.reload!
+    e = explain("1.0.21.200")
+
+    assert_equal :data_dir, e.dataset[:origin]
+    assert_equal %i[vpn dc], e.overlay_sources.keys
+    assert_equal X4B_DC_UNSOURCED, e.overlay_sources[:dc]
+    assert_equal e.evidence.first, e.overlay_sources[:vpn]
+  end
+
+  def test_overlay_sources_keyword_is_optional
+    e = OpenASN::Explanation.new(result: OpenASN.lookup("1.0.0.1"), network: nil, overlays: {}, tier_b: [],
+                                 dataset: {}, evidence: [])
+
+    assert_equal({}, e.overlay_sources)
+    assert_equal({}, e.to_h[:overlay_sources])
+  end
+
   def test_a_tier_b_hit_carries_the_recipe_url_and_this_servers_fetch_time
     e = explain("1.0.33.7")
 
@@ -183,7 +264,16 @@ class ExplainTest < Minitest::Test
   def test_to_json_round_trips
     json = JSON.parse(explain("1.0.33.7").to_json)
 
-    assert_equal %w[result network overlays tier_b dataset evidence], json.keys
+    assert_equal %w[result network overlays tier_b dataset evidence overlay_sources], json.keys
     assert_equal "vpn", json.dig("result", "verdict")
+    assert_equal({}, json["overlay_sources"])
+  end
+
+  def test_to_h_and_json_carry_overlay_sources_for_an_overlay_that_did_not_decide
+    e = explain("1.0.30.10")
+
+    assert_equal({ dc: X4B_DC }, e.to_h[:overlay_sources])
+    assert_equal({ "dc" => JSON.parse(JSON.generate(X4B_DC)) }, JSON.parse(e.to_json)["overlay_sources"])
+    assert_equal %i[result network overlays tier_b dataset evidence overlay_sources], e.to_h.keys
   end
 end
