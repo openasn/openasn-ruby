@@ -25,7 +25,8 @@ module OpenASN
     end
 
     def fast_v4(str)
-      parts = str.split(".")
+      # Keep trailing empty octets and bound allocations on malformed inputs.
+      parts = str.split(".", 5)
       return nil unless parts.length == 4
 
       int = 0
@@ -50,6 +51,10 @@ module OpenASN
     end
 
     def from_string(str)
+      # IPAddr accepts CIDR strings and silently masks away the host bits.
+      # A lookup is for a single address. Reject a range before parsing it.
+      raise InvalidIPError, "expected a single address" if str.include?("/")
+
       from_ipaddr(IPAddr.new(str))
     rescue IPAddr::Error
       raise InvalidIPError, "invalid IP address: #{str.inspect}"

@@ -28,6 +28,13 @@ class IPTest < Minitest::Test
     end
   end
 
+  def test_extra_empty_octets_and_network_strings_are_not_single_addresses
+    %w[8.8.8.8. 8.8.8.8.. 8.8.8.8/8 8.8.8.8/32 2001:db8::1/32 ::ffff:8.8.8.8/128].each do |bad|
+      assert_raises(OpenASN::InvalidIPError, bad) { OpenASN.lookup(bad) }
+      assert_raises(OpenASN::InvalidIPError, bad) { OpenASN.explain(bad) }
+    end
+  end
+
   def test_leading_zero_octets_rejected_not_misparsed
     # "010" is octal in some stacks and decimal in others — refusing beats
     # silently classifying the wrong address.
