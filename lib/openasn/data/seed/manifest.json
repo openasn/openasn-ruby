@@ -1,43 +1,116 @@
 {
   "format_version": 1,
   "edition": "core",
-  "build_id": "2026-10-02T19:53:21Z",
+  "build_id": "2026-12-26T05:19:11Z",
   "files": [
     {
       "name": "openasn-ipv4.bin",
-      "sha256": "5b7663e8f4bc3ed2a0587c1a370706cf05a0a829c9363cec2405131b8752a760",
-      "bytes": 5896516,
-      "records": 401146
+      "sha256": "8883988646185c4624b78e0214a09b4b7e0c9628bfd6bf13fea31d51c9d033fd",
+      "bytes": 5968262,
+      "records": 405545
     },
     {
       "name": "openasn-ipv6.bin",
-      "sha256": "6e2b6d1645d20d37f281e7fe4c2efaa1509348ad5f0d896ccaf99c5365d95b2b",
-      "bytes": 3587574,
-      "records": 94409
+      "sha256": "c72795a7e369605dc0c342b079e29141ab6df70684cec7939d4df8736056fe8e",
+      "bytes": 3656886,
+      "records": 96233
     },
     {
       "name": "openasn-orgs.bin",
-      "sha256": "1227253dfd67817da261dd9ff6b83fbbf365e1338c4fbdff3e19295086bd97cf",
-      "bytes": 53554,
-      "records": 2032
+      "sha256": "6d5c41ca998f87296d6a9035a477c4319918b16586e8a147edddb8bc5f233a24",
+      "bytes": 80889,
+      "records": 3232
     },
     {
       "name": "asn-categories.csv",
-      "sha256": "0eb6dbdb3f8e01854267e1e998348a8db2f6e8b3c255393d2fc262431c8dee5c",
-      "bytes": 3037991,
-      "records": 118721
+      "sha256": "0364f74f0e0212a0ae65f50f2c6f0684834d31e2101b3e74f60faa02fe343507",
+      "bytes": 3093427,
+      "records": 120700
     },
     {
       "name": "fetch-manifest.json",
-      "sha256": "2d7392accb90a3533633307b5c07cad541d3603b41ad9d3c84c398a2a032e487",
-      "bytes": 76844,
+      "sha256": "add7e3eeeb6cc2fe76520bf96197d6af9b28ca31a9baec0b732772713f1c69a4",
+      "bytes": 78733,
       "records": 0
     },
     {
       "name": "ATTRIBUTION.md",
-      "sha256": "b037faf14a5a1f5af5b01da5c9926f385af23a622c8a00e5480f0b438f87f8c8",
-      "bytes": 6799,
+      "sha256": "ce190ffad84660191c615e27128352a5c50e449d7edcb7d98da9f9a409964039",
+      "bytes": 6992,
       "records": 0
+    },
+    {
+      "name": "openasn.csv.gz",
+      "sha256": "0a93a318e0275812dc9013ddf8501618f4f9606d8cff5cfdff5f51eb19b45fa1",
+      "bytes": 5430875,
+      "records": 501778,
+      "export": {
+        "format": "csv",
+        "media_type": "text/csv; charset=utf-8",
+        "content_encoding": "gzip",
+        "schema_version": 1,
+        "schema_revision": 0,
+        "classification_profile": "core-v1",
+        "lookup_policy_version": 1,
+        "scope": "tier_a",
+        "tier_b_included": false,
+        "records_by_family": {
+          "ipv4": 405545,
+          "ipv6": 96233
+        },
+        "uncompressed": {
+          "name": "openasn.csv",
+          "bytes": 53393589,
+          "sha256": "d796ae1ed6490fd468d4b2bf41f0a204f65786e9b462634f32e6e46dd6f8d335"
+        }
+      }
+    },
+    {
+      "name": "openasn.sqlite.gz",
+      "sha256": "e62ea45defd6aff97aacb3243efec33795f7306ca902d42cf0ad9a0d4ca264d2",
+      "bytes": 7263607,
+      "records": 501778,
+      "export": {
+        "format": "sqlite",
+        "media_type": "application/vnd.sqlite3",
+        "content_encoding": "gzip",
+        "schema_version": 1,
+        "schema_revision": 0,
+        "classification_profile": "core-v1",
+        "lookup_policy_version": 1,
+        "scope": "tier_a",
+        "tier_b_included": false,
+        "records_by_family": {
+          "ipv4": 405545,
+          "ipv6": 96233
+        },
+        "uncompressed": {
+          "name": "openasn.sqlite",
+          "bytes": 44863488,
+          "sha256": "d23359a186db1d72503b3541453b2f1f410289782cc85405302f1d021db80045"
+        }
+      }
+    },
+    {
+      "name": "openasn.mmdb",
+      "sha256": "f64aedfaae766e029c4b75f8859b416aa1d47b47dac861ddcfeae841e5515e01",
+      "bytes": 13072521,
+      "records": 501778,
+      "export": {
+        "format": "mmdb",
+        "media_type": "application/octet-stream",
+        "content_encoding": "identity",
+        "schema_version": 1,
+        "schema_revision": 0,
+        "classification_profile": "core-v1",
+        "lookup_policy_version": 1,
+        "scope": "tier_a",
+        "tier_b_included": false,
+        "records_by_family": {
+          "ipv4": 405545,
+          "ipv6": 96233
+        }
+      }
     }
   ],
   "sources": [
@@ -46,14 +119,14 @@
       "url": "https://www.routeviews.org/",
       "license": "CC-BY-4.0",
       "license_sha256": "0887cbd21eab3dce8a4765ca0a11c862827091d062d4a40eec9378ffc1f2c2a9",
-      "fetched_at": "2026-10-02T19:50:37Z"
+      "fetched_at": "2026-12-26T05:16:47Z"
     },
     {
       "id": "ipverse-as-metadata",
       "url": "https://github.com/ipverse/as-metadata",
       "license": "CC0-1.0",
       "license_sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
-      "fetched_at": "2026-10-02T19:53:09Z"
+      "fetched_at": "2026-12-26T02:56:08Z"
     },
     {
       "id": "ipverse-as-ip-blocks",
@@ -66,8 +139,8 @@
       "id": "x4bnet-lists_vpn",
       "url": "https://github.com/X4BNet/lists_vpn",
       "license": "MIT",
-      "license_sha256": "8826b5fbb9d7380264deb636df4adf349eab0e640ca3f2f5481d74cea96ba7a5",
-      "fetched_at": "2026-09-13T08:17:58Z"
+      "license_sha256": "8ddb0a9ea44366c5b827782fa00a205037772e2297f33a5ec64a3695d0e36eb6",
+      "fetched_at": "2026-10-02T19:53:10Z"
     },
     {
       "id": "brianhama-bad-asn-list",
@@ -81,77 +154,77 @@
       "url": "https://www.wikidata.org/wiki/Property:P3797",
       "license": "CC0-1.0",
       "license_sha256": "a6c536658d81a4e11e73451e4ff309169a09a319a6a54993bc1cd306d8c2002f",
-      "fetched_at": "2026-10-02T19:53:11Z"
+      "fetched_at": "2026-12-26T05:18:57Z"
     },
     {
       "id": "openasn-overrides",
       "url": "https://github.com/openasn/openasn",
       "license": "CC0-1.0",
       "license_sha256": null,
-      "fetched_at": "2026-10-02T19:53:21Z"
+      "fetched_at": "2026-12-26T05:19:11Z"
     }
   ],
   "stats": {
     "layer_counts": {
-      "base_ipv4": 401146,
-      "vpn_ipv4": 4725,
-      "dc_ipv4": 30330,
-      "base_ipv6": 94409
+      "base_ipv4": 405545,
+      "vpn_ipv4": 4966,
+      "dc_ipv4": 31359,
+      "base_ipv6": 96233
     },
-    "hosting_asns": 12474,
-    "reference_dc_asns": 943,
-    "reference_coverage": 0.894,
-    "org_names": 2032,
+    "export_counts": {
+      "mode": "all",
+      "records_ipv4": 405545,
+      "records_ipv6": 96233,
+      "records_total": 501778,
+      "formats": {
+        "csv": {
+          "bytes": 5430875,
+          "uncompressed_bytes": 53393589
+        },
+        "sqlite": {
+          "bytes": 7263607,
+          "uncompressed_bytes": 44863488
+        },
+        "mmdb": {
+          "bytes": 13072521
+        }
+      }
+    },
+    "hosting_asns": 12534,
+    "reference_dc_asns": 955,
+    "reference_coverage": 0.8942,
+    "org_names": 3232,
     "org_names_by_source": {
-      "override": 1512,
-      "wikidata": 520
+      "override": 2730,
+      "wikidata": 502
     },
     "wikidata_p3797": {
-      "statements": 1859,
-      "restricted_refs_only": 1272,
+      "statements": 1882,
+      "restricted_refs_only": 1285,
       "ended": 1,
       "deprecated": 6,
-      "no_label": 6,
+      "no_label": 5,
       "conflict": 3,
-      "admitted_asns": 567
+      "admitted_asns": 578
     },
-    "countries": 1512,
+    "countries": 2589,
     "countries_by_source": {
-      "override": 1099,
-      "wikidata": 413
+      "override": 2181,
+      "wikidata": 408
     },
     "wikidata_countries": {
-      "statements": 1287,
+      "statements": 1329,
       "deprecated": 8,
-      "ended": 18,
-      "restricted_refs_only": 2,
+      "ended": 19,
+      "restricted_refs_only": 5,
       "ambiguous_P17": 8,
       "ambiguous_P159": 1,
       "sar": 2,
-      "items_with_country": 696
-    },
-    "drift_ack": {
-      "reason": "D-SRC-3: X4B third-party feeds (Apple relay, Mullvad, PIA, Proton) removed from the vpn overlay (vpn_ipv4 6,644 -> ~4,700). D-SRC-2 (backbone): the IP->ASN backbone is now recomputed from RouteViews RIBs; sapics RIR-stats fill of unannounced space is gone (IPv4 ranges -9.9%, IPv6 ranges -25.4%). Evidence: DECISIONS.md D-SRC-3 and D-SRC-2 (backbone); both merged 2026-09-19 (openasn #10, #12).",
-      "gates": [
-        "vpn_ipv4: 6644 -> 4725 (-28.9% vs previous build); but -28.3% from the best weekly pin v2026.09.13 (6593) - a SLOW SLIDE no single night tripped - acknowledged: \"D-SRC-3: X4B third-party feeds (Apple relay, Mullvad, PIA, Proton) removed from the vpn overlay (vpn_ipv4 6,644 -> ~4,700). D-SRC-2 (backbone): the IP->ASN backbone is now recomputed from RouteViews RIBs; sapics RIR-stats fill of unannounced space is gone (IPv4 ranges -9.9%, IPv6 ranges -25.4%). Evidence: DECISIONS.md D-SRC-3 and D-SRC-2 (backbone); both merged 2026-09-19 (openasn #10, #12).\"",
-        "base_ipv6: 125796 -> 94409 (-25.0% vs previous build); but -25.1% from the best weekly pin v2026.08.23 (126053) - a SLOW SLIDE no single night tripped - acknowledged: \"D-SRC-3: X4B third-party feeds (Apple relay, Mullvad, PIA, Proton) removed from the vpn overlay (vpn_ipv4 6,644 -> ~4,700). D-SRC-2 (backbone): the IP->ASN backbone is now recomputed from RouteViews RIBs; sapics RIR-stats fill of unannounced space is gone (IPv4 ranges -9.9%, IPv6 ranges -25.4%). Evidence: DECISIONS.md D-SRC-3 and D-SRC-2 (backbone); both merged 2026-09-19 (openasn #10, #12).\""
-      ]
-    },
-    "reviewed_baselines": {
-      "base_ipv6": {
-        "value": 94409,
-        "reason": "D-SRC-3: X4B third-party feeds (Apple relay, Mullvad, PIA, Proton) removed from the vpn overlay (vpn_ipv4 6,644 -> ~4,700). D-SRC-2 (backbone): the IP->ASN backbone is now recomputed from RouteViews RIBs; sapics RIR-stats fill of unannounced space is gone (IPv4 ranges -9.9%, IPv6 ranges -25.4%). Evidence: DECISIONS.md D-SRC-3 and D-SRC-2 (backbone); both merged 2026-09-19 (openasn #10, #12).",
-        "reviewed_at": "2026-10-02T19:53:56Z"
-      },
-      "vpn_ipv4": {
-        "value": 4725,
-        "reason": "D-SRC-3: X4B third-party feeds (Apple relay, Mullvad, PIA, Proton) removed from the vpn overlay (vpn_ipv4 6,644 -> ~4,700). D-SRC-2 (backbone): the IP->ASN backbone is now recomputed from RouteViews RIBs; sapics RIR-stats fill of unannounced space is gone (IPv4 ranges -9.9%, IPv6 ranges -25.4%). Evidence: DECISIONS.md D-SRC-3 and D-SRC-2 (backbone); both merged 2026-09-19 (openasn #10, #12).",
-        "reviewed_at": "2026-10-02T19:53:56Z"
-      }
+      "items_with_country": 716
     },
     "backbone": "routeviews",
     "routeviews": {
-      "rib_slot_utc": "20261002.1600",
+      "rib_slot_utc": "20261226.0200",
       "collectors": [
         "route-views2",
         "route-views.eqix",
@@ -164,10 +237,31 @@
         "route-views.wide",
         "route-views6"
       ],
-      "peer_ases": 186,
-      "prefixes_kept": 1418418,
+      "peer_ases": 189,
+      "prefixes_kept": 1436885,
       "min_peers": 2
     }
   },
-  "signature": null
+  "signature": null,
+  "export_producer": {
+    "exporter_version": "1.0.0",
+    "mode": "all",
+    "schema_version": 1,
+    "schema_revision": 0,
+    "classification_profile": "core-v1",
+    "lookup_policy_version": 1,
+    "data_repo_commit": "9c75ee41cb5ba45bd04394ea385022f1e46b3d52",
+    "pipeline_repo_commit": "a6f946a769e57901db1cf19bfe8efe3d9bb507f7",
+    "working_tree_dirty": false,
+    "tools": {
+      "go": "go1.24.0",
+      "mmdbwriter": "v1.2.0",
+      "python": "3.12.16",
+      "python_command": "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+      "python_path": "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+      "ruby": "3.4.13",
+      "sqlite": "3.46.1",
+      "zlib": "1.3.1"
+    }
+  }
 }

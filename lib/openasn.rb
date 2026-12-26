@@ -15,6 +15,7 @@ require_relative "openasn/configuration"
 require_relative "openasn/result"
 require_relative "openasn/overlay_store"
 require_relative "openasn/snapshot"
+require_relative "openasn/seed"
 require_relative "openasn/classifier"
 require_relative "openasn/explanation"
 require_relative "openasn/dataset"
@@ -113,19 +114,19 @@ module OpenASN
     end
 
     # Cheap "is the on-disk data old?" probe that does NOT load the
-    # dataset. Considers the freshest of data_dir and the bundled seed
-    # (used by the Railtie's boot staleness check).
+    # dataset (used by the Railtie's boot staleness check). It judges the
+    # data lookups are answered from: the downloaded build when data_dir
+    # holds one, the bundled seed otherwise. Not the newer of the two:
+    # downloaded data is served even when the gem's seed is newer (a gem
+    # upgrade over a data_dir whose updates stopped), and a fresh seed must
+    # not hide that.
     def data_stale_on_disk?(max_age: Dataset::STALE_AFTER)
-      build_ids = [File.join(configuration.data_dir, "manifest.json"),
-                   File.join(Snapshot::SEED_DIR, "manifest.json")].filter_map do |path|
-        next unless File.exist?(path)
-
-        JSON.parse(File.read(path))["build_id"]
-      rescue JSON::ParserError
-        nil
-      end
-      newest = build_ids.filter_map { |id| Time.iso8601(id) rescue nil }.max # rubocop:disable Style/RescueModifier
-      newest.nil? || (Time.now - newest) > max_age
+      dir = configuration.data_dir
+      downloaded = %w[openasn-ipv4.bin openasn-ipv6.bin manifest.json].all? { |f| File.exist?(File.join(dir, f)) }
+      manifest = JSON.parse(File.read(File.join(downloaded ? dir : Snapshot::SEED_DIR, "manifest.json")))
+      (Time.now - Time.iso8601(manifest["build_id"].to_s)) > max_age
+    rescue JSON::ParserError, ArgumentError, TypeError, SystemCallError
+      true # a build nobody can date is not known to be fresh
     end
 
     # The fetch-manifest the Tier B executor uses (data_dir copy, else the

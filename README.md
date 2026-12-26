@@ -344,6 +344,7 @@ bundle install
 bundle exec rake test    # full suite, offline (WebMock)
 rake bench               # lookup latency on your machine
 rake seed:refresh        # pull the latest data release into lib/openasn/data/seed/
+rake seed:verify         # check the bundled seed against its own manifest.json (offline)
 ```
 
 ## Contributing
