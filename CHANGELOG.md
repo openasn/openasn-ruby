@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject IPv4 strings ending in dots and strings with network masks in
+  single address lookups. A mask used to silently change the address
+  before classification.
+
 ### Added
 
 - One warning per process when the dataset in use is the bundled seed and it
