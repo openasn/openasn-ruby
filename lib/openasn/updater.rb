@@ -17,6 +17,8 @@ module OpenASN
   #      processes watch for (Dataset#maybe_reload_from_disk).
   #   2. Tier B: execute the fetch-manifest for enabled sources (TierB).
   #      Per-source failures keep stale data and never fail the update.
+  #      Each list commits in overlays/state.json (OverlayStore), the
+  #      marker the same probe reads when only the lists changed.
   #   3. Swap the in-process snapshot.
   #
   # Concurrency: a non-blocking flock serializes updaters across processes
@@ -124,8 +126,8 @@ module OpenASN
 
       refresh_recipes(by_name.dig("fetch-manifest.json", "sha256"))
 
-      # Commit marker LAST: other processes treat manifest.json's mtime as
-      # "new data is fully in place".
+      # Commit marker LAST: other processes treat a newly committed
+      # manifest.json as "new data is fully in place".
       tmp = File.join(@config.data_dir, "manifest.json.tmp")
       File.binwrite(tmp, response.body)
       File.rename(tmp, File.join(@config.data_dir, "manifest.json"))

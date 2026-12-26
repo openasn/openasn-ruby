@@ -48,10 +48,12 @@ module OpenASN
 
       orgs = load_orgs(data_dir, config, manifest)
       store = OverlayStore.new(data_dir)
-      overlays = store.load(config.enabled_tier_b_source_ids, mode)
-      recipe_orgs = store.load_names(config.enabled_tier_b_source_ids)
+      ids = config.enabled_tier_b_source_ids
+      sources = store.state["sources"].slice(*ids)
+      overlays = store.load(ids, mode, sources: sources)
+      recipe_orgs = store.load_names(ids)
 
-      new(v4_parsed, v6_parsed, orgs, overlays, manifest, origin, store, recipe_orgs: recipe_orgs)
+      new(v4_parsed, v6_parsed, orgs, overlays, manifest, origin, store, recipe_orgs: recipe_orgs, sources: sources)
     end
 
     def self.parse_pair(v4_bytes, v6_bytes, mode)
@@ -112,7 +114,7 @@ module OpenASN
       nil
     end
 
-    def initialize(v4_parsed, v6_parsed, orgs, overlays, manifest, origin, store, recipe_orgs: nil)
+    def initialize(v4_parsed, v6_parsed, orgs, overlays, manifest, origin, store, recipe_orgs: nil, sources: store.state["sources"])
       @v4 = Family.new(base: v4_parsed[:base], vpn: v4_parsed[:vpn], dc: v4_parsed[:dc], relay: v4_parsed[:relay])
       @v6 = Family.new(base: v6_parsed[:base], vpn: v6_parsed[:vpn], dc: v6_parsed[:dc], relay: v6_parsed[:relay])
       @orgs = orgs
@@ -127,7 +129,7 @@ module OpenASN
         base_ipv4: @v4.base.count, vpn_ipv4: @v4.vpn.count, dc_ipv4: @v4.dc.count,
         base_ipv6: @v6.base.count
       }.freeze
-      @tier_b_status = build_tier_b_status(store)
+      @tier_b_status = build_tier_b_status(sources)
       # Precomputed (family, maps_to) -> [[entry, layer], ...] index. The old
       # per-lookup filter_map was fine at 8 overlays but allocation-heavy at
       # 18+ (measured: 42us/lookup vs 15us overlay-less with 11 overlays -
@@ -205,10 +207,20 @@ module OpenASN
       Time.now.to_i - @build_ts
     end
 
+    # The data has the same revision. A fresh check or failure only
+    # replaces the small status map. Existing readers keep their own view.
+    def with_source_status(sources)
+      status = build_tier_b_status(sources)
+      return self if status == @tier_b_status
+
+      copy = dup
+      copy.instance_variable_set(:@tier_b_status, status)
+      copy.freeze
+    end
+
     private
 
-    def build_tier_b_status(store)
-      state = store.state["sources"]
+    def build_tier_b_status(state)
       status = @overlays.to_h do |o|
         s = state[o.id] || {}
         [o.id.to_sym, {

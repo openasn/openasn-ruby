@@ -27,7 +27,7 @@ require_relative "openasn/updater"
 require_relative "openasn/middleware"
 require_relative "openasn/railtie" if defined?(Rails::Railtie)
 
-# OpenASN — offline IP origin intelligence.
+# OpenASN looks up an address's network and network type locally.
 #
 #   OpenASN.lookup("203.0.113.42")
 #   # => #<OpenASN::Result 203.0.113.42 verdict=unknown …>
@@ -36,19 +36,16 @@ require_relative "openasn/railtie" if defined?(Rails::Railtie)
 #   r.verdict          # :residential_isp | :mobile | :business | :hosting |
 #                      # :vpn | :tor_exit | :relay | :enterprise_gateway |
 #                      # :education | :government | :cgnat | :private | :unknown
-#   r.infrastructure?  # verdict in {hosting, vpn, tor_exit} — the honest boolean
+#   r.infrastructure?  # verdict in {hosting, vpn, tor_exit}
 #   r.likely_human?    # verdict in {residential_isp, mobile, relay, cgnat, enterprise_gateway}
 #   r.asn / r.as_org / r.category / r.network_role / r.provider / r.sources
 #
-# Every lookup is local (microseconds, no network). Data ships as a bundled
-# seed and refreshes from OpenASN's nightly releases + Tier B authorities
-# via OpenASN.update! / OpenASN::UpdateJob.
+# Lookups read the bundled seed or the local copy of a release. Schedule
+# OpenASN.update! or OpenASN::UpdateJob to refresh data and enabled lists.
 #
-# REMEMBER WHAT VERDICTS MEAN: a clean/`residential_isp` verdict is absence
-# of evidence, NOT proof of innocence — residential proxies are invisible
-# to any offline dataset. `vpn`/`hosting`/`tor_exit` are high-confidence;
-# treat everything else as a signal, not a sentence. Never hard-block
-# `relay`, `cgnat`, or `mobile`: those are real people.
+# A network type cannot establish who sent a request. For example, a VPN
+# range can cover other services, and a residential address can be shared.
+# Check the matched sources and request context before making a decision.
 module OpenASN
   class << self
     def configuration

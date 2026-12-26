@@ -1,69 +1,57 @@
-# OpenASN — offline IP origin intelligence.
-# Docs: https://github.com/openasn/openasn-ruby
+# OpenASN looks up an IP address using local data.
+# https://openasn.com/developers#ruby
 #
-# Everything below shows the DEFAULT — uncomment only what you change.
+# The settings below show the defaults. Uncomment the ones you change.
 
 OpenASN.configure do |config|
-  # Where downloaded data lives. Default: Rails.root/storage/openasn.
-  # Containerized? Point this at a persistent volume, or each boot starts
-  # from the bundled seed and re-downloads (~15MB) on first refresh.
+  # Use a private, persistent volume in containers. All workers can read it.
   # config.data_dir = Rails.root.join("storage", "openasn")
 
-  # :packed → ~11MB data resident, ~15-25µs per lookup (right for almost everyone)
-  # :arrays → several× the memory, ~9µs per lookup (lookup-heavy batch pipelines)
+  # The packed tables use less memory. Benchmark :arrays for large batches.
   # config.memory_mode = :packed
 
-  # Allow automatic refreshes (UpdateJob + boot staleness check).
+  # Check that a worker runs OpenASN::UpdateJob on your schedule.
   # config.auto_update = true
 
-  # Self-host or pin the data source if you need to:
+  # Choose a release tag OR an alternate mirror. An explicit URL takes priority.
   # config.release_url = "https://github.com/openasn/openasn/releases/download/latest/"
-  # config.pin_version = "v2026.07.04"  # a dated release tag, for reproducible builds
+  # config.pin_version = nil  # e.g. "v2026.12.20" for a dated release
 
-  # Tier B overlays — fetched by YOUR server from the original authorities
-  # (Apple, Tor Project, AWS…), per the project's fetch-manifest. Defaults:
+  # Tier B lists come straight from their publishers during updates.
+  # Check the relevant terms and your application's outbound network policy.
+  # To use only the downloadable data, set config.tier_b = {}.
   # config.tier_b = {
-  #   apple_relay: true,     # iCloud Private Relay → :relay (real users! never block)
-  #   tor: true,             # Tor Project exits    → :tor_exit
-  #   clouds: true,          # AWS/GCP/Azure/OCI/DO/Linode/Vultr → :hosting (+provider)
-  #   vpn_providers: true,   # exact VPN provider/backend IP lists → :vpn (+provider)
-  #   vpn_heavy: false,      # large/fragile provider APIs (NordVPN) — opt-in
-  #   vpn_dns: false,        # provider hostnames resolved locally (Surfshark/IPVanish/FastestVPN/VPNSecure/TunnelBear/StrongVPN/...) - opt-in
-  #   public_relays: false,  # volunteer/free public VPN relays (VPN Gate/VPNBook/FreeVPN.us) — opt-in
-  #   zscaler: false,        # extra :enterprise_gateway ranges (ASN flags already cover most)
-  #   nazgul_mixed: false,   # broad "high-risk hosting" flag — NOT a VPN signal; opt-in
-  #   org_names: true        # as_org fallback from RIR WHOIS names (ipverse as.csv, ~6MB weekly), for your own use only
+  #   apple_relay: true,             # iCloud Private Relay egress
+  #   tor: true,                     # Tor exits
+  #   clouds: true,                  # cloud provider ranges and Cloudflare context
+  #   clouds_extra: false,           # platform services and other cloud providers
+  #   verified_crawlers: true,       # published crawler and fetcher ranges
+  #   verified_crawlers_extra: false, # additional lists, including shared ranges
+  #   zscaler: false,                # Zscaler gateway ranges
+  #   swg_egress: false,             # other secure web gateway ranges
+  #   vpn_providers: true,           # provider lists, some with mixed uses
+  #   vpn_heavy: false,              # large VPN provider downloads
+  #   vpn_dns: false,                # resolve published VPN hostnames locally
+  #   public_relays: false,          # public and volunteer VPN relays
+  #   nazgul_mixed: false,           # broader hosting context
+  #   org_names: true                # registry names for local use
   # }
 
   # config.logger = Rails.logger
 end
 
-# Optional: classify every request once and read it anywhere downstream as
-# request.env["openasn.result"]. (Costs ~20µs/request.)
-#
-# ⚠️  Behind a proxy/CDN? Make sure Rails' trusted proxies are set up so
-# remote_ip is the real client — otherwise you'll classify your own load
-# balancer on every request. See "Trusted proxies" in the README.
-#
+# Behind a proxy, check that Rails resolves request.remote_ip to the client
+# before enabling the middleware. Then read request.env["openasn.result"].
 # Rails.application.config.middleware.use OpenASN::Middleware
 
-# Optional: eager-load the dataset at boot (first lookup otherwise pays
-# ~50-200ms of lazy loading once per process):
-#
+# To move the first load from the first request to application startup:
 # Rails.application.config.after_initialize { OpenASN.eager_load! }
 
-# ── Shadow mode (START HERE — measure before you act) ──────────────────────
-# Log verdicts on your critical flows for a couple of weeks:
+# Shadow mode. Measure network types without changing anyone's access.
+# In a controller, send only the verdict to your existing aggregate metrics.
 #
-#   result = OpenASN.lookup(request.remote_ip)
-#   Rails.logger.info(openasn: result.to_h.merge(flow: "signup"))
+#   result = OpenASN.try_lookup(request.remote_ip)
+#   result&.verdict
 #
-# Then, and only then, act — prefer step-up verification over hard blocks:
-#
-#   # Rack::Attack example (config/initializers/rack_attack.rb):
-#   # Rack::Attack.blocklist("openasn: infrastructure on signup") do |req|
-#   #   req.post? && req.path == "/signup" && OpenASN.lookup(req.ip).infrastructure?
-#   # end
-#
-# infrastructure? is true only for :hosting/:vpn/:tor_exit (high-confidence
-# classes). :relay, :cgnat and :mobile are REAL PEOPLE — never hard-block.
+# A network type cannot establish who sent a request. Shared addresses,
+# VPN services and cloud platforms can all carry legitimate traffic.

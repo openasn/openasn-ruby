@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- A Rails worker can now see a changed address list or organization table
+  at its next five-minute check even when the core release is unchanged.
+  A reader keeps serving the previous snapshot during an active reload.
+  A failed refresh or a recovery updates list status without reloading the tables.
+- The Rails installer recognizes jobs in the production schedule, keeps
+  comments and other environments intact and leaves ambiguous templates
+  untouched with instructions. Its initializer reflects all 14 list settings.
+  The examples no longer log IPs or block a request by network type.
 - A non-Rails process now uses a per-user cache. Explicit paths and the
   Rails storage default stay unchanged. Refresh once after upgrading if
   you used the old temporary folder.
@@ -35,6 +43,9 @@
 
 ### Added
 
+- `bundle exec rake conformance` checks a release and the matching
+  `spotchecks.yml` offline, including client-only rows with fixture overlays.
+  See the README for the two required paths.
 - `rake seed:verify` validates the bundled file set, checksums, sizes, build
   times and record counts offline. Gem builds run it automatically.
   `rake seed:refresh` validates the complete download before installing it
@@ -88,12 +99,13 @@ No verdict, precedence, `to_h` key or config change.
   verdict about the network that says nothing about the user. Classify by
   request context and never score an e-mailed-link hit.
 
-## [0.4.0] - 2026-10-02
+## 0.4.0 source changes as of 2026-10-02
 
-The agent-web release: OpenASN can now answer "this hosting IP is Googlebot"
-without growing the verdict enum. It also carries a **security hardening fix
-for the HTTP client** (see Security below); everyone on 0.3.1 or earlier
-should upgrade.
+This version number is present in the repository. No 0.4.0 package was
+published on that date. See the README for a tested source revision.
+
+The client can now show when a hosting address matches a published crawler
+range. It also checks the scheme at each HTTP redirect during updates.
 
 ### Upgrading
 
@@ -418,7 +430,7 @@ Ergonomics release, driven by dogfooding the analytics/enrichment use case
   ranges, provider-attributed VPN overlays), Rack middleware, Rails install
   generator.
 
-[0.4.0]: https://github.com/openasn/openasn-ruby/compare/v0.3.1...v0.4.0
+[Unreleased]: https://github.com/openasn/openasn-ruby/compare/v0.3.1...main
 [0.3.1]: https://github.com/openasn/openasn-ruby/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/openasn/openasn-ruby/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/openasn/openasn-ruby/compare/v0.1.0...v0.2.0

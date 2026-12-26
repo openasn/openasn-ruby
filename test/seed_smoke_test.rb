@@ -4,9 +4,8 @@ require "test_helper"
 
 # The bundled seed must be genuinely useful on its own (no network, no
 # Tier B): ASN lookup, categories, hosting/vpn/dc verdicts, special ranges.
-# This is the same spot panel the data pipeline enforces (spotchecks.yml in
-# the data repo), minus rows that need Tier B overlays. If a seed refresh
-# breaks one of these, the seed is bad — do not ship it.
+# These are selected smoke checks. Run rake conformance with a matching
+# release and spotchecks.yml to check the full panel, including Tier B.
 class SeedSmokeTest < Minitest::Test
   PANEL = {
     "8.8.8.8" => :hosting,           # Google

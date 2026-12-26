@@ -1,83 +1,109 @@
-# 🛰️ `openasn` — offline IP origin intelligence for Ruby
+# 🛰️ `openasn`: look up an IP's network and network type in Ruby
 
 [![Gem Version](https://badge.fury.io/rb/openasn.svg)](https://badge.fury.io/rb/openasn) [![Build Status](https://github.com/openasn/openasn-ruby/workflows/Tests/badge.svg)](https://github.com/openasn/openasn-ruby/actions)
 
-> [!TIP]
-> **🚀 Ship your next Rails app 10x faster!** I've built **[RailsFast](https://railsfast.com/?ref=openasn)**, a production-ready Rails boilerplate template that comes with everything you need to launch a software business in days, not weeks. Go [check it out](https://railsfast.com/?ref=openasn)!
-
-`openasn` tells you what kind of network an IP address is *really* coming from — **residential ISP, mobile carrier, hosting/datacenter, VPN, Tor exit, iCloud Private Relay, enterprise gateway, business, education, government, CGNAT** — entirely offline, in ~20 microseconds, with **zero API calls, zero per-lookup cost, and zero runtime dependencies**.
+`openasn` tells you which network (ASN) announces an IP address and what kind of network it is: residential ISP, mobile carrier, hosting, VPN-listed, Tor exit, privacy relay, corporate gateway, business, education, government, carrier NAT, private or unknown. Lookups read local files and make no network request. The gem has no runtime dependencies and runs on Ruby 3.1 or later.
 
 ```ruby
-result = OpenASN.lookup(request.remote_ip)
+result = OpenASN.lookup("8.8.8.8")   # in a Rails app: OpenASN.lookup(request.remote_ip)
 
-result.verdict          # => :residential_isp
-result.label            # => "Residential ISP" — human-readable, for admin UIs & logs
-result.infrastructure?  # => false  (true only for :hosting / :vpn / :tor_exit)
-result.likely_human?    # => true   (:residential_isp, :mobile, :relay, :cgnat, :enterprise_gateway)
-result.asn              # => 3352
-result.as_org           # => "Telefónica de España (Movistar)"
-result.sources          # => [:asn_category]  — every verdict is auditable
+result.verdict          # => :hosting
+result.label            # => "Hosting / datacenter"
+result.asn              # => 15169
+result.as_org           # => "Google" (nil until the first data update)
+result.sources          # => [:x4b_dc]   the rule that decided
+result.infrastructure?  # => true        (:hosting, :vpn or :tor_exit)
+result.likely_human?    # => false
 ```
 
-It answers, at zero marginal cost, the question every product eventually asks: **where do my signups, logins, and checkouts actually come from?** Enrich your admin panel, analytics, and audit trails with network origin — and if you ever decide to *act* on the signal, the same verdict drives step-up verification or rate limits. It's the data that costs $79–$200/month from commercial IP-intelligence APIs, as free, open, auditable data — compiled nightly from legally clean sources by the [OpenASN data project](https://github.com/openasn/openasn), with a data seed bundled right in the gem so it works on first boot, offline.
+The data comes from the open [OpenASN dataset](https://github.com/openasn/openasn). A snapshot ships inside the gem, and `OpenASN.update!` replaces it with the latest published build.
+
+| I want to | Go to |
+|---|---|
+| Try a lookup in a browser first | [openasn.com](https://openasn.com/), for example [AS15169](https://openasn.com/as/15169) |
+| Follow a short setup guide | [openasn.com/developers#ruby](https://openasn.com/developers#ruby) |
+| Call a JSON API and install nothing | [openasn.com/developers](https://openasn.com/developers) |
+| Check a list of up to 100 addresses | [Bulk IP lookup](https://openasn.com/bulk-ip-lookup) |
+| Use Python or Node.js | The SQLite recipes for [Python](https://openasn.com/developers#python) and [Node.js](https://openasn.com/developers#javascript). There is no OpenASN package for either |
+| Download the data files | [openasn.com/data](https://openasn.com/data) |
+| Report a wrong result | [openasn.com/corrections/new](https://openasn.com/corrections/new) |
 
 > [!IMPORTANT]
-> **What this is NOT.** A clean or `:residential_isp` verdict is **absence of evidence, not proof of innocence**. Residential proxies — malicious traffic exiting through real home IPs — are structurally hard to detect offline, and OpenASN does not claim to detect them. `:vpn`, `:hosting`, and `:tor_exit` are high-confidence; treat everything else as a signal, not a sentence. **Never hard-block `:relay`, `:cgnat`, or `:mobile` — those are real people.** OpenASN tells you what the network *is*; it is not a fraud engine, and a verdict is a fact to weigh, never a sentence to execute.
+> **A verdict describes a network. It does not describe a person or a request.**
+>
+> - `:vpn` means the address sits in a range or network that a VPN list names. The match is often a whole network. It cannot prove that a VPN is in use, that the address is an exit, what a user intends or that a request is fraudulent.
+> - `:hosting` means the address belongs to a network or range listed as hosting, cloud or data center space. A mail scanner, a crawler, a corporate proxy or a person on a VPN can all be behind it.
+> - `:residential_isp` is absence of evidence. Residential proxies send traffic through real home connections and OpenASN does not detect them.
+> - `:relay`, `:cgnat` and `:mobile` addresses are shared by many people. Never hard-block them.
+>
+> OpenASN is not a fraud engine. Treat a verdict as one input to a policy your application owns.
 
-## How it works
+## Which version has what
 
-```
-┌────────────────────────────┐    nightly     ┌──────────────────────────────┐
-│ openasn/openasn (data)     │ ─────────────▶ │ your server                  │
-│ 560k+ IP ranges, all ASNs, │  GitHub        │  gem seed → daily UpdateJob  │
-│ VPN/DC overlays, curated   │  Releases      │  + Tier B overlays fetched   │
-│ corrections (CC0)          │  (free CDN)    │  from original authorities:  │
-└────────────────────────────┘                │  Apple relay list, Tor exits,│
-                                              │  AWS/GCP/Azure/OCI ranges…   │
-   lookups: local binary search, ~20µs,       └──────────────────────────────┘
-   no user IP ever leaves your server
-```
+As of December 26, 2026, the latest [RubyGems release](https://rubygems.org/gems/openasn) is **0.3.1**. The repository already reports `0.4.0`, which has not been published to RubyGems. The examples below use [the tested source revision](https://github.com/openasn/openasn-ruby/commit/bf09eccbbc2d38d50df6694f45f854e20e2625b5). See [the website’s installation guide](https://openasn.com/developers#ruby) for the revision deployed there.
 
-- **Bundled seed**: the gem ships with a full snapshot — works offline from the first boot, forever.
-- **Nightly refresh**: `OpenASN::UpdateJob` pulls updated artifacts (SHA-256 verified, atomically swapped — readers never block, never see partial data).
-- **Tier B overlays**: fast-moving lists (Tor exits, Apple Private Relay, cloud ranges, exact VPN provider server lists) are fetched by *your* server directly from the original authorities — never proxied through anyone.
-- **Data never flows through gem releases.** The gem versions on code; the data has its own nightly release channel.
+| | RubyGems 0.3.1 | Source revision `bf09ecc` |
+|---|---|---|
+| `lookup`, `try_lookup`, `label`, `flag_names`, `to_h`, `update!`, `dataset_info`, the Rack middleware, the install generator, `UpdateJob` | Yes | Yes |
+| `OpenASN.explain` | No | Yes |
+| `crawler`, `crawler_role`, `verified_crawler?`, `verified_fetcher?` | No | Yes |
+| List groups `verified_crawlers`, `verified_crawlers_extra`, `clouds_extra`, `swg_egress`, `org_names` | No | Yes |
+| `as_org` | Only the CC0 names in `openasn-orgs.bin` (about 3,200 ASNs) | Those, plus registry names your server fetches (`org_names`) |
+| Bundled snapshot | Build of 2026-07-04 | Build of 2026-12-26 |
+| Default data directory outside Rails | `Dir.tmpdir/openasn`, a shared folder. Set `config.data_dir` to a private one | A per-user cache directory |
+| Input with a mask, such as `"8.8.8.8/8"` | Accepted, and the masked address is classified | Raises `OpenASN::InvalidIPError` |
+| Redirect to a non-http(s) URL during an update | Not checked by the gem itself | Refused |
+| Special-purpose ranges inside a fetched list | Kept | Clipped out before use |
+| Checksum of the downloaded recipe file | Not verified | Verified against the release manifest |
+| Warning when the bundled snapshot is over 7 days old | No | Yes, once per process |
+
+Both can download current data: 0.3.1 fetched and loaded the release files of the 2026-12-26 build in a test on that day. The [CHANGELOG](CHANGELOG.md) has the full list, including the HTTP redirect hardening that 0.3.1 lacks.
 
 ## Installation
+
+For the released version, add the gem to your Gemfile.
 
 ```ruby
 # Gemfile
 gem "openasn"
 ```
 
-Then:
+To use the explanation API, the shared-worker refresh fix and the current generator, pin this revision in your Gemfile.
+
+```ruby
+# Gemfile
+gem "openasn", github: "openasn/openasn-ruby",
+               ref: "bf09eccbbc2d38d50df6694f45f854e20e2625b5"
+```
+
+Install the bundle and initialize a Rails app.
 
 ```bash
 bundle install
-rails generate openasn:install
+bin/rails generate openasn:install
+bin/rails runner 'OpenASN.update!(force: true)'
 ```
 
-The generator creates `config/initializers/openasn.rb` (documented defaults) and, if you're on Solid Queue, schedules the daily `OpenASN::UpdateJob` in `config/recurring.yml`. **No migrations, no database** — data lives in `storage/openasn/` as memory-mapped-style packed files.
+The generator creates `config/initializers/openasn.rb` with the defaults written out. In the source revision, it adds a daily production job to a standard Solid Queue `config/recurring.yml` and leaves other environments intact. If that file uses ERB or the generator can’t safely insert a job, it prints a reminder to schedule `OpenASN::UpdateJob` yourself. Lookups use local files in `storage/openasn/`. They require no database migrations.
 
-If you wire the job yourself, schedule it after the OpenASN data build
-publishes at **03:17 UTC**. The generator uses `every day at 4:12am UTC` on
-purpose; local time zones with daylight saving can drift before the UTC build
-and fetch yesterday's release.
+The generator schedules updates at 04:12 UTC. The data build is scheduled for 03:17 UTC but can start late or skip publication. Check the build time after an update.
 
-Not on Rails? `OpenASN.lookup` works anywhere Ruby ≥ 3.1 runs; schedule `OpenASN.update!` daily with cron/whenever.
+**Not on Rails?** `OpenASN.lookup` works in any Ruby process. Call `OpenASN.update!` daily from cron or your scheduler.
 
-Outside Rails the default is a per-user `openasn/ruby` directory under an absolute `$XDG_CACHE_HOME`, Windows `%LOCALAPPDATA%` or `~/.cache`. Set `OPENASN_DATA_DIR` to choose another location. A configured `data_dir` always wins, and Rails keeps its existing `storage/openasn` default. If you used the old shared temporary folder, run one fresh update. No files are imported from it automatically. For a container use a private persistent volume. When sharing a directory with other language clients, use a single updater because their locking methods differ.
+**Where the data lives outside Rails.** In the source revision the default is a per-user `openasn/ruby` directory under an absolute `$XDG_CACHE_HOME`, Windows `%LOCALAPPDATA%` or `~/.cache`. Set `OPENASN_DATA_DIR` to choose another location. A configured `data_dir` always wins, and Rails keeps its `storage/openasn` default. On 0.3.1 the default is the shared temporary folder, so set `config.data_dir` yourself. If you used that shared folder before, run one fresh update, because no files are imported from it. In a container, use a private persistent volume. If several language clients share one directory, let a single process update it, because their locking methods differ.
 
 ### Keeping the data fresh
 
-**Until an update succeeds, the gem answers from its bundled seed: a snapshot as old as the gem release you installed.** Lookups keep working and nothing errors, so a missing update is easy to miss. Check with `OpenASN.dataset_info[:origin]`: `:seed` means no update has run in your `data_dir` yet, and `built_at` shows how old the data is.
+**Until an update succeeds, the gem answers from its bundled snapshot, which is as old as the gem release.** On 0.3.1 that is the build of 2026-07-04. Lookups keep working and nothing raises, so a missing update is easy to overlook. Check with `OpenASN.dataset_info[:origin]`: `:seed` means there was no usable local release at load time. Check the storage path and logs if an update already ran. `OpenASN.dataset_info[:built_at]` shows how old the data is.
 
 Do both of these:
 
-1. **Call `OpenASN.update!` once at boot**, or enqueue `OpenASN::UpdateJob`, so a fresh deploy doesn't serve the seed for a day.
-2. **Run it daily** after the 03:17 UTC data build: the generated `config/recurring.yml` entry on Solid Queue, or your own scheduler (Sidekiq-cron, GoodJob, cron, whenever).
+1. **Call `OpenASN.update!` once at boot**, or enqueue `OpenASN::UpdateJob`, so a fresh deploy does not serve the snapshot for a day.
+2. **Refresh daily** with the Solid Queue entry or your own scheduler. Use `OpenASN.dataset_info[:built_at]` to monitor the age of the release.
 
-On Rails with `auto_update` on, the Railtie enqueues a refresh at boot when the data on disk is more than 7 days old. That only works if an ActiveJob backend actually runs the job. When the seed in use is more than 7 days old, the gem logs one warning per process (`openasn: serving the bundled seed …`).
+On Rails with `auto_update` on, the Railtie enqueues a refresh at boot when the data on disk is more than 7 days old. That only helps if an ActiveJob backend runs the job. In the source revision the gem also logs one warning per process when the snapshot in use is more than 7 days old (`openasn: serving the bundled seed …`).
+
+A daily update does not guarantee daily data. The data build publishes nothing on a night when a quality gate fails, and the published `latest` release has been weeks old before. `built_at` is the date to trust.
 
 ## The API
 
@@ -85,43 +111,38 @@ On Rails with `auto_update` on, the Railtie enqueues a refresh at boot when the 
 
 ```ruby
 r = OpenASN.lookup("146.70.107.100")   # aliases: OpenASN.check, OpenASN.[]
-# Never nil. Raises OpenASN::InvalidIPError (an ArgumentError) on garbage input.
+# Never nil. Raises OpenASN::InvalidIPError (an ArgumentError) on input that is not one IP address.
 
-r = OpenASN.try_lookup(user.signup_ip) # nil-safe variant: nil/blank/garbage in,
-                                       # nil out — right for views and analytics
-                                       # over historical data
+OpenASN.try_lookup("invalid") # => nil. Use this method for optional or untrusted input.
 
 r.verdict         # one of: :residential_isp :mobile :business :hosting :vpn
                   #         :tor_exit :relay :enterprise_gateway :education
                   #         :government :cgnat :private :unknown
-r.label           # "VPN" — the verdict as a short human-readable string
-r.infrastructure? # :hosting | :vpn | :tor_exit — the honest, high-confidence boolean
-r.likely_human?   # :residential_isp | :mobile | :relay | :cgnat | :enterprise_gateway
-r.vpn? r.hosting? r.tor? r.relay? r.mobile? r.private? r.cgnat?
+r.label           # "VPN", the verdict as a short readable string
+r.infrastructure? # true for :hosting, :vpn and :tor_exit
+r.likely_human?   # true for :residential_isp, :mobile, :relay, :cgnat and :enterprise_gateway
+[r.vpn?, r.hosting?, r.tor?, r.relay?, r.mobile?, r.private?, r.cgnat?]
 
 r.asn             # 9009
-r.as_org          # "Hetzner Online" (CC0 name; nil for ASNs without one — see "Organization names" below)
+r.as_org          # "M247 Global" (nil before the first update and for ASNs without a name)
 r.category        # "hosting"          (raw upstream category)
 r.network_role    # "major_transit"    (raw upstream routing role)
-r.provider        # "aws" | "ProtonVPN" | "iCloud Private Relay" | nil (overlay attribution)
-r.sources         # [:x4b_vpn] — Array of Symbols: which data layer decided; every verdict is auditable
-r.flag_names      # [:bad_asn, :vpn_provider] — Array of Symbols: ASN-level signals, decoded
-r.bad_asn?        # ASN is in brianhama/bad-asn-list (infrastructure signal, not an accusation)
-r.flag?(:cdn)     # named check for any flag in r.flag_names' vocabulary
-r.context_flags   # [:cloudflare_range] — context that never decides verdicts
+r.provider        # nil here. Set by a list hit: "aws", "ProtonVPN", "iCloud Private Relay", "Tor"
+r.sources         # [:x4b_vpn]  Array of Symbols: the rule that decided
+r.flag_names      # [:bad_asn, :vpn_provider]  Array of Symbols: ASN-level signals, decoded
+r.bad_asn?        # true: the ASN is on brianhama/bad-asn-list, a hosting list and not an accusation
+r.flag?(:cdn)     # named check for any flag in the flag_names vocabulary
+r.context_flags   # [] here. [:cloudflare_range] for 104.16.0.1. Context never decides a verdict
 r.unrouted?       # true when no ASN announces this IP
-r.flags           # 818 — an INTEGER (raw u16 bitfield, FORMAT.md), not a list: use flag_names
-r.to_h            # everything, stable keys (sources, flags, flag_names, …) — built for shadow-mode logging
+r.flags           # 802, an INTEGER (raw u16 bitfield, FORMAT.md), not a list. Use flag_names
+r.to_h            # Includes the IP. Choose fields deliberately before logging.
 ```
 
-> **`flags` vs `flag_names`.** `sources`, `flag_names` and `context_flags` are
-> Arrays of Symbols; `flags` is the one Integer. `r.flags.map(&:to_s)` raises
-> `NoMethodError` — and if a `rescue` swallows it, every lookup quietly logs as
-> an error. Write `r.flag_names.map(&:to_s)`, or `r.flag?(:bad_asn)` for a single
-> check. `to_h` always carries `flag_names`, and `inspect` shows it whenever it is
-> non-empty.
+Those values are a real lookup against the build of 2026-12-26. Note what the `:vpn` verdict rests on: `sources` is `[:x4b_vpn]`, a range that covers 39,680 addresses of one hosting provider. See [How far a `:vpn` verdict reaches](#how-far-a-vpn-verdict-reaches).
 
-Note the deliberate asymmetry: `:business`, `:education`, `:government`, and `:unknown` are **neither** `infrastructure?` **nor** `likely_human?` — that's your call, not the gem's. There is intentionally no `suspicious?` — that's a policy word, and your app owns policy.
+> **`flags` vs `flag_names`.** `sources`, `flag_names` and `context_flags` are Arrays of Symbols. `flags` is the one Integer. `r.flags.map(&:to_s)` raises `NoMethodError`, and if a `rescue` swallows it, every lookup is logged as an error. Write `r.flag_names.map(&:to_s)`, or `r.flag?(:bad_asn)` for a single check. `to_h` always carries `flag_names`.
+
+Note the deliberate asymmetry: `:business`, `:education`, `:government` and `:unknown` are **neither** `infrastructure?` **nor** `likely_human?`. That decision is yours. There is no `suspicious?` method, because that is a policy word and your application owns policy.
 
 ### The mental model: verdict, category, flags, sources
 
@@ -129,117 +150,155 @@ OpenASN returns one object, but its fields answer different questions:
 
 | Field | What it answers | How to use it |
 |---|---|---|
-| `verdict` | "What should my app consider this IP?" | Primary policy input. Switch on this. |
-| `infrastructure?` | "Is this high-confidence non-eyeball infrastructure?" | Safe shorthand for `:hosting`, `:vpn`, `:tor_exit`. |
-| `likely_human?` | "Is blocking this IP likely to hit real people?" | True for residential/mobile/relay/CGNAT/enterprise gateways. |
-| `category` | Raw ASN category from upstream data (`"isp"`, `"hosting"`, `"business"`, ...) | Context for logs and analyst UI. Do not treat it as the verdict. |
-| `network_role` | Raw routing role (`"access_provider"`, `"midsize_transit"`, `"tier1_transit"`, ...) | Explains why some ISP ASNs stay human while pure backbones stay unknown. |
-| `sources` | Which rule/data layer decided the verdict | Best debugging field. Log it. |
-| `provider` | Provider attribution from an exact overlay hit (`"aws"`, `"azure"`, `"ProtonVPN"`, ...) | Display/log it when present; nil is normal. |
-| `context_flags` | Extra context that never decides the verdict | Useful for policy experiments; do not block solely on it. |
-| `flag_names` | ASN-level signals, decoded: an Array of Symbols like `sources` (`:bad_asn`, `:vpn_provider`, `:mobile_carrier`, `:enterprise_gw`, `:cdn`, `:hosting_extra`) | Display/log/iterate them; `bad_asn?` and `flag?(:name)` are the sugar. |
-| `flags` | Packed low-level artifact bits: an **Integer**, not an Array | Wire detail; `flags.map` raises. Use `flag_names` in app code. |
+| `verdict` | "What kind of network is this address on?" | Primary policy input. Switch on this. |
+| `infrastructure?` | "Is the verdict `:hosting`, `:vpn` or `:tor_exit`?" | A shorthand. Read `sources` before acting on it. |
+| `likely_human?` | "Is blocking this address likely to hit ordinary users?" | True for residential, mobile, relay, CGNAT and enterprise gateways. |
+| `category` | Raw ASN category from upstream data (`"isp"`, `"hosting"`, `"business"`, ...) | Context for logs and analyst screens. Not the verdict. |
+| `network_role` | Raw routing role (`"access_provider"`, `"midsize_transit"`, `"tier1_transit"`, ...) | Explains why some ISP ASNs are labelled residential while pure backbones stay unknown. |
+| `sources` | Which rule or list decided the verdict | The best debugging field. Log it. |
+| `provider` | The name attached to a matching list (`"aws"`, `"azure"`, `"ProtonVPN"`, ...) | Display or log it when present. nil is normal. |
+| `context_flags` | Extra context that never decides the verdict | Useful for policy experiments. Do not block on it alone. |
+| `flag_names` | ASN-level signals, decoded: an Array of Symbols like `sources` (`:bad_asn`, `:vpn_provider`, `:mobile_carrier`, `:enterprise_gw`, `:cdn`, `:hosting_extra`) | Display, log or iterate them. `bad_asn?` and `flag?(:name)` are shortcuts. |
+| `flags` | Packed artifact bits: an **Integer**, not an Array | Wire detail. `flags.map` raises. Use `flag_names` in application code. |
 
 Common examples:
 
-- A DIGI Spain home IP is usually `category: "isp"` and `verdict: :residential_isp`. That is expected: `category` describes the ASN; `verdict` is OpenASN's safer application-level label.
-- An Amazon IP may be `category: "hosting"`, `sources: [:x4b_dc]`, and with Tier B enabled `provider: "aws"`. The verdict remains `:hosting`; Tier B only improves attribution.
-- `bad_asn?` is not an accusation and not a verdict. It means the ASN appears in `brianhama/bad-asn-list`, a curated MIT-licensed hosting/cloud/colo ASN list. When that signal decides classification, `sources` includes `:asn_bad_asn`.
-- `:residential_isp` means "known eyeball ISP, no stronger infrastructure signal found." It does **not** mean "safe user."
+- A DIGI Spain home IP is usually `category: "isp"` and `verdict: :residential_isp`. `category` describes the ASN, and `verdict` is the application-level label.
+- An Amazon IP may be `category: "hosting"` with `sources: [:x4b_dc]`. Once the cloud lists are fetched, the same address reports `sources: [:aws]` and `provider: "aws"`. The verdict stays `:hosting`.
+- `bad_asn?` is not an accusation and not a verdict. It means the ASN appears in `brianhama/bad-asn-list`, a curated MIT-licensed list of hosting, cloud and colocation ASNs. When that signal decides the classification, `sources` includes `:asn_bad_asn`.
+- `:residential_isp` means "an ISP network, and no infrastructure signal found". It does **not** mean "safe user".
 
 ### Explaining a verdict: `OpenASN.explain`
 
-`OpenASN.explain(ip)` returns the same `Result` plus the evidence behind it,
-for pages and APIs that show their work:
+> Not in RubyGems 0.3.1. Needs the source revision.
+
+`OpenASN.explain(ip)` returns the same `Result` plus the evidence behind it, for pages and APIs that show their work. The JSON API at [openasn.com/developers](https://openasn.com/developers) returns this structure.
 
 ```ruby
-e = OpenASN.explain("2a01:300::10")
+e = OpenASN.explain("146.70.107.100")
 e.result.verdict     # => :vpn (always identical to OpenASN.lookup)
-e.network            # => { first: "2a01:300::", last: "2a01:307:ffff:...", cidrs: ["2a01:300::/29"], asn: 9009 }
-e.overlays           # canonical vpn/dc ranges covering the IP, even when they did not decide
+e.network            # => { first: "146.70.61.0", last: "146.70.215.255", cidrs: ["146.70.61.0/24", ...], asn: 9009 }
+e.overlays           # => { vpn: { first: "146.70.61.0", last: "146.70.215.255" }, dc: { ... } }
 e.overlay_sources    # same keys as e.overlays: each overlay's upstream source, licence and fetch time
-e.tier_b             # every Tier B list covering the IP: id, provider, recipe url, this server's fetched_at, range
+e.tier_b             # every fetched list covering the IP: id, maps_to, provider, role, url, fetched_at, first, last
 e.dataset            # build_id, built_at, origin, data_repo_commit, pipeline_repo_commit, routeviews_rib_slot_utc
 e.evidence           # one entry per rule in result.sources:
-# => [{ rule: :asn_vpn_provider, kind: :override, asn: 9009, file: "data/overrides/vpn_provider.txt",
-#       file_url: "https://github.com/openasn/openasn/blob/<data_repo_commit>/data/overrides/vpn_provider.txt", ... }]
-e.to_h / e.to_json
+# => [{ rule: :x4b_vpn, kind: :upstream, source: "x4bnet-lists_vpn",
+#       url: "https://github.com/X4BNet/lists_vpn", license: "MIT",
+#       fetched_at: "2026-10-02T19:53:10Z",
+#       note: "inside the VPN range overlay built from X4BNet's hand-curated lists" }]
+e.to_h
+e.to_json
 ```
 
-Evidence kinds: `:special_range` (IANA registry), `:tier_b` (recipe URL and
-fetch time), `:override` (our sourced line lives in that file, pinned to the
-data commit the build was made from; search it for the ASN), `:upstream`
-(the source, licence and fetch time from the build's `manifest.json`; for
-category rules it also links `corrections.yml` and `eyeball_confirm.txt`,
-which override upstream when they list the ASN). `network` is the artifact's
-base record covering the IP, so adjacent announcements with the same ASN and
-flags appear merged.
+Evidence kinds:
 
-`evidence` covers only the rules that decided. `overlay_sources` holds the
-same `:upstream` entry for every range in `overlays`, so an overlay that
-lost to another rule still names its source. `url`, `license` and
-`fetched_at` come from the answering build's `manifest.json` and are absent
-when it does not state them.
+- `:special_range`: IANA special-purpose space. Keys `rule`, `kind`, `url`, `note`.
+- `:tier_b`: a list this server fetched. Keys `rule`, `kind`, `provider`, `url`, `fetched_at`, `note`.
+- `:override`: a sourced line in an OpenASN override file. Keys `rule`, `kind`, `asn`, `file`, `file_url`, `note`. `file_url` is pinned to the data commit the build was made from. Search the file for the ASN.
+- `:upstream`: a source named in the build's `manifest.json`. Keys `rule`, `kind`, `source`, `url`, `license`, `fetched_at`, `note`. For category rules there is also `overrides`, with links to `corrections.yml` and `eyeball_confirm.txt`, which override upstream when they list the ASN.
 
-`explain` is for a result page, not a request hot path: it allocates far
-more than `lookup`, and `lookup` is unchanged. It cannot name the exact line
-of an override file, because the artifact carries the bits a line produces,
-not the line.
+`network` is the artifact's base record covering the IP, so adjacent announcements with the same ASN and flags appear merged. It is nil for special ranges.
+
+**Reading dates.** In release evidence, `fetched_at` is the last full download of the source file. A successful check that found no changes keeps the old download date. A build may also reuse its previous file if an upstream request failed. For a group of files, the date is the oldest download in that group. OpenASN calculates the VPN and data center ranges from routing data and X4BNet’s hand-curated network numbers and addresses. The date alone cannot tell you when an individual range changed.
+
+For a list fetched directly by the Ruby client, `fetched_at` is the last successful refresh, including a check that found no changes. Inspect `OpenASN.dataset_info[:tier_b_status]` for errors.
+
+`evidence` covers only the rules that decided. `overlay_sources` holds the same `:upstream` entry for every range in `overlays`, so an overlay that lost to another rule still names its source. `url`, `license` and `fetched_at` come from the answering build's `manifest.json` and are absent when it does not state them. Read `fetched_at` closely: a source can be older than the build, as in the example above.
+
+`explain` is for a result page, not a request hot path. It allocates far more than `lookup`, and `lookup` is unchanged. It cannot name the exact line of an override file, because the artifact carries the bits a line produces, not the line.
+
+### How far a `:vpn` verdict reaches
+
+A `:vpn` verdict comes from one of three places, and `sources` tells you which:
+
+| `sources` | What matched | How far it reaches |
+|---|---|---|
+| a provider list such as `[:protonvpn]` or `[:mullvad_relays]` | the address matches a provider-specific list your server fetched. See the recipe for its publisher | one address or a small range. Several lists hold the server addresses that clients connect to, and the fields they read do not say whether traffic leaves from the same address |
+| `[:x4b_vpn]` | the address is inside the VPN range overlay built from X4BNet's hand-curated lists | usually a whole network. In the build of 2026-12-26 the overlay spans 22 networks, and two general hosting providers (AS9009 M247 and AS212238 DataCamp) hold about 85% of its addresses |
+| `[:asn_vpn_provider]` | the ASN is on OpenASN's curated list of VPN infrastructure networks | every address the ASN announces |
+
+So a `:vpn` verdict says "this address is on a network or list associated with VPN services". It does not say that a VPN is in use, that the address is an exit, or anything about the person. A missing verdict is not evidence of "no VPN" either: a VPN can run on a home connection or on a server outside every list. `public_relays` (off by default) can also label home connections as `:vpn` while volunteers advertise them as relays.
 
 ### How strong is this `:hosting`? Read `sources`
 
-Every `:hosting` verdict is `infrastructure?`, but the evidence behind it comes in three strengths, and `sources` tells you which one you got:
+Every `:hosting` verdict is `infrastructure?`, but the evidence behind it differs, and `sources` tells you which kind you got:
 
-| `sources` | Evidence | Strength |
+| `sources` | Evidence | Reach |
 |---|---|---|
-| a range overlay: `[:x4b_dc]`, `[:aws]`, `[:gcp]`, `[:azure]`, … | the address sits inside a published datacenter or cloud range | strongest |
-| contains `:asn_bad_asn`, `:asn_hosting_extra` or `:asn_cdn` | the ASN is on a curated hosting/CDN list | strong, ASN-wide |
-| exactly `[:asn_category]` | only the upstream ASN category ([ipverse/as-metadata](https://github.com/ipverse/as-metadata)) says `hosting`; no list or range corroborates it | **weakest** |
+| a range list: `[:x4b_dc]`, `[:aws]`, `[:gcp]`, `[:azure]`, … | the address falls inside a data center range OpenASN computed or a cloud range a provider published | the most specific |
+| contains `:asn_bad_asn`, `:asn_hosting_extra` or `:asn_cdn` | the ASN is on a curated hosting or CDN list | the whole ASN |
+| exactly `[:asn_category]` | only the upstream ASN category ([ipverse/as-metadata](https://github.com/ipverse/as-metadata)) says `hosting`, and no list or range corroborates it | **the weakest** |
 
-The category-only row is where false positives concentrate: a regional ISP or a national research network that also sells hosting or transit gets the `hosting` category for its whole ASN, home and campus users included. Measured in a Spanish production app (2026-10-05, 2026-10-02 seed), real residential, business and university users arrived from RedIRIS AS766 (Spain's academic network), Olivenet AS201746, Free Technologies Excom AS34471 and SAREnet AS3262, all `:hosting` with `sources == [:asn_category]`.
+The category-only row is where false positives concentrate. A regional ISP or a national research network that also sells hosting or transit gets the `hosting` category for its whole ASN, home and campus users included. In the build of 2026-12-26 it accounts for 55% of the IPv4 hosting ranges and 26% of the hosting addresses. Measured in a Spanish production app (2026-10-05, on the 2026-10-02 build), residential, business and university users arrived from Olivenet AS201746, Free Technologies Excom AS34471, SAREnet AS3262 and RedIRIS AS766 (Spain's academic network), all `:hosting` with `sources == [:asn_category]` at the time. Three of the four have since been corrected in the data: in the 2026-12-26 build RedIRIS is `:education`, and Olivenet and Free Technologies Excom are `:residential_isp`. SAREnet still classifies `:hosting` by category alone.
 
-The verdict ladder is shared by every OpenASN client, so the gem does not quietly downgrade these. If your policy *acts* on `:hosting`, weigh `r.hosting? && r.sources == [:asn_category]` as the weak case (show it, don't score it alone). Wrong categories are fixed in the data, one evidenced line in the data repo's [`data/overrides/corrections.yml`](https://github.com/openasn/openasn/blob/main/data/overrides/corrections.yml), and every client picks the fix up from the nightly release.
+The verdict ladder is shared by every OpenASN client, so the gem does not quietly downgrade these. If your policy *acts* on `:hosting`, treat `r.hosting? && r.sources == [:asn_category]` as the weak case: show it, and do not score it alone. Wrong categories are fixed in the data. Report one at [openasn.com/corrections/new](https://openasn.com/corrections/new), or send one evidenced line to the data repository's [`data/overrides/corrections.yml`](https://github.com/openasn/openasn/blob/main/data/overrides/corrections.yml). The next published build carries the fix.
 
 ### A hosting IP is not always the user: automated fetches
 
-A request can come from a datacenter even though a person is behind the account: something fetched a URL *on their behalf*. The classic case is an e-mail confirmation link. Outlook Safe Links, Gmail and other mail-security scanners open links before (or instead of) the recipient, from Microsoft (AS8075) or Google (AS15169) addresses that correctly classify `:hosting`. In the same production app, 48 of 1,232 accounts had their confirmation link opened from a hosting IP, and for 12 of them that hit was the only infrastructure observation they had.
+A request can come from a data center even though a person is behind the account: something fetched a URL *on their behalf*. The classic case is an e-mail confirmation link. Outlook Safe Links, Gmail and other mail-security scanners open links before the recipient does, or in their place, from Microsoft (AS8075) or Google (AS15169) addresses that correctly classify `:hosting`. In the same production app, 48 of 1,232 accounts had their confirmation link opened from a hosting IP, and for 12 of them that hit was the only infrastructure observation they had.
 
-That verdict is accurate about the *network* and says nothing about the *user*. Classify requests by context: never score a hit on a confirmation, unsubscribe, password-reset or other e-mailed link, and don't let such a GET sign anyone in or stand in for their login IP. `r.crawler` / `r.verified_fetcher?` cover operators that publish their fetcher ranges (ChatGPT-User, Google's user-triggered fetchers, …); mail scanners mostly publish none, so OpenASN cannot recognize them. Your request context can.
+That verdict is accurate about the *network* and says nothing about the *user*. Classify requests by context: never score a hit on a confirmation, unsubscribe, password-reset or other e-mailed link, and do not let such a GET sign anyone in or stand in for their login IP. Mail scanners mostly publish no address list, so OpenASN cannot recognise them. Your request context can.
+
+### Crawlers and user-triggered fetchers
+
+> Not in RubyGems 0.3.1. Needs the source revision.
+
+Some operators publish the address ranges of their crawlers and fetchers. With `verified_crawlers` on (the default) the gem fetches 16 such lists and reports a match next to the verdict. The verdict itself does not change.
+
+```ruby
+r = OpenASN.lookup("66.249.66.1")   # after OpenASN.update!
+r.verdict            # => :hosting
+r.crawler            # => "googlebot"
+r.crawler_role       # => :verified_crawler
+r.verified_crawler?  # => true
+r.verified_fetcher?  # => false
+r.context_flags      # => [:verified_crawler]
+```
+
+- `verified_crawler?` is true for software that crawls on its own schedule. Ids in the default lists: `googlebot`, `google-special`, `gptbot`, `oai-searchbot`, `oai-adsbot`, `claudebot`, `applebot`, `ccbot`, `duckduckbot`, `perplexitybot`, `mistralai-index`.
+- `verified_fetcher?` is true for fetches a person triggered and is waiting for: `chatgpt-user`, `perplexity-user`, `mistralai-user`, `google-user-triggered`, `google-agent`. Throttling these throttles a person, which is why the two roles are separate.
+- `crawler` is nil when no list matches. `provider` can name a cloud instead (`"azure"` for an OpenAI crawler address inside Azure's published ranges) while `crawler` still says `"gptbot"`.
+
+"Verified" means the address is on the operator's own published list as your server last fetched it. It is an allowlist signal and not proof of identity for a request.
 
 ### Verdict cheat sheet
 
-| Verdict | Meaning | Confidence | Advice |
+| Verdict | What matched | Reach and limits | Suggested handling |
 |---|---|---|---|
-| `:hosting` | datacenter/cloud/colo | high (range or curated list); **low** when `sources == [:asn_category]` alone (see above) | fine to challenge on sensitive flows; never on an e-mailed link hit |
-| `:vpn` | known VPN egress | high | challenge > block (privacy users are customers too) |
-| `:tor_exit` | Tor exit node | high (with Tier B fresh) | your policy |
-| `:relay` | iCloud Private Relay | high | **treat like CGNAT — real paying humans** (Apple says the same) |
-| `:enterprise_gateway` | Zscaler-style corporate egress | high | humans at work; never block |
-| `:residential_isp` | eyeball ISP | *absence of evidence* | trust but verify |
-| `:mobile` | cellular carrier | high | one IP = hundreds of humans (CGNAT); no per-IP rate-limits |
-| `:cgnat` / `:private` | RFC 6598 / RFC 1918 space | certain | check your proxy config if you see these on public traffic |
-| `:business` / `:education` / `:government` | org category from ASN data | medium | your policy |
-| `:unknown` | genuinely ambiguous (e.g. tier-1 backbone, uncategorized ASN) | honest | design for it — `unknown` is a feature, not a bug |
+| `:hosting` | a data center or cloud range, a hosting list, or the upstream category | Depends on `sources`. Weakest when `sources == [:asn_category]` | A challenge on sensitive flows at most. Never on an e-mailed link hit |
+| `:vpn` | a VPN list: a provider's published addresses, the VPN range overlay or a curated VPN network | Often a whole hosting network. Does not prove VPN use, exit, intent or fraud | Prefer a challenge to a block. People on VPNs are customers too |
+| `:tor_exit` | the Tor Project's exit list, when the `tor` group has been fetched | As fresh as your last successful fetch. Exits change within hours | Your policy |
+| `:relay` | Apple's published iCloud Private Relay egress ranges, when fetched | Many subscribers share each address | Treat like carrier NAT. Do not block |
+| `:enterprise_gateway` | a secure web gateway vendor's network or ranges (Zscaler and similar) | Whole offices and schools behind each address | People at work. Do not block |
+| `:residential_isp` | an ISP network with no infrastructure signal | Absence of evidence. Residential proxies are not detected | Do not treat as proof of a home user |
+| `:mobile` | a dedicated mobile carrier network | Carriers put many people behind one address | No per-IP rate limits |
+| `:cgnat` / `:private` | RFC 6598 shared space or other special-purpose space | Exact, by definition | If you see these on public traffic, check your proxy configuration |
+| `:business` / `:education` / `:government` | the ASN category | Describes the operator, not the user | Your policy |
+| `:unknown` | tier-1 backbone space, an ASN with no category, or unannounced space | A deliberate answer when evidence falls short | Design for it |
 
 ### API stability contract
 
-Your `case result.verdict` statements and shadow-log parsers are API surface. The rules, from 0.1.0 onward:
+Your `case result.verdict` statements and log parsers are API surface. The rules, from 0.1.0 onward:
 
-- **The verdict enum is append-only.** Existing verdicts are never removed, renamed, or silently redefined (a meaning change would be a major version). New verdicts may be *added* in a minor version, announced loudly in the CHANGELOG — so give exhaustive `case` statements an `else` branch (treat unknown-to-you verdicts as you treat `:unknown`).
-- **Verdicts are code, not data: a data refresh can never emit a verdict your gem version doesn't know.** The nightly artifacts carry ranges and flag bits; the mapping to verdicts is compiled into the client. Data updates are always safe to auto-apply.
-- **`Result#to_h` keys are append-only** — shadow-mode logs you write today stay parseable tomorrow.
-- **`sources` and `context_flags` symbols are informational**: new ones appear as data sources evolve. Log them, display them, never exhaustively match on them.
-- **Config keys are additive**; artifact bytes are governed by the data project's [FORMAT.md](https://github.com/openasn/openasn/blob/main/FORMAT.md) (any layout change bumps `format_version`, and readers reject unknown versions rather than guess).
+- **The verdict enum is append-only.** Existing verdicts are never removed, renamed or silently redefined (a meaning change would be a major version). New verdicts may be *added* in a minor version and announced in the CHANGELOG, so give exhaustive `case` statements an `else` branch and treat a verdict you do not know as you treat `:unknown`.
+- **Verdicts are code, not data: a data refresh can never emit a verdict your gem version does not know.** The published artifacts carry ranges and flag bits, and the mapping to verdicts is compiled into the client.
+- **`Result#to_h` keys are append-only.** Logs you write today stay parseable.
+- **`sources` and `context_flags` symbols are informational.** New ones appear as data sources change. Log them and display them, and never match on them exhaustively.
+- **Config keys are additive.** Artifact bytes are governed by the data project's [FORMAT.md](https://github.com/openasn/openasn/blob/main/FORMAT.md): any layout change bumps `format_version`, and readers reject unknown versions instead of guessing.
+
+A data refresh can still change *which* verdict an address gets, because networks and lists change. The contract covers the vocabulary and the shapes, not the answer for a given IP.
 
 ### Configuration (all optional)
 
 ```ruby
 OpenASN.configure do |config|
-  config.data_dir     = Rails.root.join("storage", "openasn") # default; use a persistent volume in containers
-  config.memory_mode  = :packed   # :packed ~11MB data resident, ~15µs/lookup · :arrays faster, more RAM
+  config.data_dir     = Rails.root.join("storage", "openasn") # Rails default. Use a persistent volume in containers
+  config.memory_mode  = :packed   # default. :arrays is faster and uses several times the memory
   config.auto_update  = true
-  config.release_url  = "https://github.com/openasn/openasn/releases/download/latest/" # self-hostable; tag-addressed on purpose (badge-immune, see data repo DECISIONS.md D-REL-1)
-  config.pin_version  = nil       # e.g. "v2026.07.05" to pin a dated data release
+  # An explicit release_url overrides pin_version. To use your own mirror:
+  # config.release_url = "https://mirror.example.org/openasn/"
+  config.pin_version  = nil       # e.g. "v2026.12.20" to pin a dated data release
   config.tier_b       = { apple_relay: true, tor: true, clouds: true,
                           clouds_extra: false, verified_crawlers: true,
                           verified_crawlers_extra: false, zscaler: false,
@@ -250,31 +309,54 @@ OpenASN.configure do |config|
 end
 ```
 
-`vpn_providers: true` enables small/stable exact-IP provider lists such as ProtonVPN, Mullvad, IVPN, Private Internet Access, AirVPN, Windscribe, PrivadoVPN, RiseupVPN, WLVPN, WorldVPN, OVPN, and Anonine. WLVPN is backend infrastructure powered by IPVanish and used by white-label resellers such as FastVPN/Namecheap/Spaceship; OpenASN labels the exact source as `provider: "WLVPN"` rather than guessing the reseller. WorldVPN, OVPN, and Anonine publish exact IPs in first-party server/status tables or JSON endpoints, so they do not need DNS expansion. `vpn_heavy: true` opts into large or historically fragile provider APIs such as NordVPN. `vpn_dns: true` opts into provider-published hostnames resolved by your server's DNS at update time, covering sources such as Surfshark, IPVanish, PrivateVPN, PureVPN, TorGuard, FastestVPN, VPNSecure, TunnelBear, StrongVPN, VyprVPN, Giganews VyprVPN, SlickVPN, AzireVPN, VPN.AC, and Trust.Zone; this is useful but intentionally off by default because DNS answers can vary by resolver/vantage. `public_relays: true` opts into volunteer/free relay networks such as VPN Gate, VPNBook, and FreeVPN.us, which can label residential-looking IPs as `:vpn` while they are actively advertised as relays. FreeVPN.us intentionally includes only OpenVPN/WireGuard/PPTP rows; SSH Tunnel and V2Ray rows are excluded from the VPN overlay.
+Those are the defaults of the source revision. RubyGems 0.3.1 has no `clouds_extra`, `verified_crawlers`, `verified_crawlers_extra`, `swg_egress` or `org_names` group, and ignores those keys.
+
+**What the defaults fetch.** With the source defaults, one `OpenASN.update!` downloads the OpenASN release files from GitHub and 39 lists from their publishers: Apple, the Tor Project, seven cloud providers, Cloudflare, 16 crawler and fetcher lists, 12 VPN providers and ipverse's `as.csv` (about 6 MB, weekly). If your outbound traffic is allowlisted, add those hosts or switch groups off. A failed list keeps its last good copy.
+
+**The groups:**
+
+- `apple_relay`, `tor`, `clouds`: Apple's Private Relay egress ranges (`:relay`), Tor Project exits (`:tor_exit`), and AWS, GCP, Azure, Oracle, DigitalOcean, Linode and Vultr ranges (`:hosting` with `provider`). `clouds` also loads Cloudflare's ranges as a context flag that never changes a verdict.
+- `vpn_providers` includes lists for Proton VPN, Mullvad, IVPN, Private Internet Access, AirVPN, Windscribe, PrivadoVPN, RiseupVPN, WLVPN, WorldVPN, OVPN and Anonine. WLVPN is white-label infrastructure used by resellers, and OpenASN labels the source as `provider: "WLVPN"` without guessing the reseller. A hit means the address is on that provider's published list. It does not mean the address is where that provider's traffic exits.
+- `vpn_heavy`: large or fragile provider APIs such as NordVPN. Off by default.
+- `vpn_dns`: provider-published hostnames that your server resolves at update time, covering Surfshark, IPVanish, PrivateVPN, PureVPN, TorGuard, FastestVPN, TunnelBear, StrongVPN, VyprVPN, Giganews VyprVPN, SlickVPN, AzireVPN, VPN.AC, Trust.Zone and Cryptostorm. Off by default because DNS answers vary by resolver and location.
+- `public_relays`: volunteer and free relay networks such as VPN Gate, VPNBook and FreeVPN.us. Off by default. These can label home connections as `:vpn` while they are advertised as relays.
+- `verified_crawlers`, `verified_crawlers_extra`: see [Crawlers and user-triggered fetchers](#crawlers-and-user-triggered-fetchers). The extra group holds coarser or shared lists (Bingbot, broad Google infrastructure, App Engine egress, Amazon's lists, AhrefsBot).
+- `clouds_extra`: GitHub, Atlassian, Fastly (context flag only), Huawei Cloud, Scaleway, IBM Cloud classic and OVH web hosting clusters. Off by default.
+- `zscaler`, `swg_egress`: published egress ranges of secure web gateway vendors (Zscaler, and Cisco, Cato and Broadcom) as `:enterprise_gateway`. Off by default. ASN-level entries in the core data already cover Zscaler's own networks.
+- `nazgul_mixed`: a broad list used as a context flag only, never `:vpn`. Off by default.
+- `org_names`: see the next section.
 
 ### Organization names (`as_org`)
 
-`as_org` comes from `openasn-orgs.bin`, the data project's CC0 name sidecar. Since 2026-09 it holds only names with a clean source: OpenASN's own curated, sourced names plus Wikidata (CC0). That is a few hundred ASNs, which together carry about two thirds of the world's eyeball traffic. Every other ASN has no canonical name. The data project stopped publishing the ~125k RIR WHOIS names it used to ship, because the registries do not allow bulk republication (data repo [DECISIONS.md](https://github.com/openasn/openasn/blob/main/DECISIONS.md) D-SRC-2).
+`as_org` comes from `openasn-orgs.bin`, the data project's CC0 name sidecar. It holds only names with a clean source: OpenASN's own curated, sourced names plus Wikidata (CC0). In the build of 2026-12-26 that is 3,232 ASNs. Every other ASN has no canonical name. The data project stopped publishing the registry (RIR WHOIS) names it used to ship, because the registries do not allow bulk republication (data repo [DECISIONS.md](https://github.com/openasn/openasn/blob/main/DECISIONS.md) D-SRC-2). The bundled snapshot carries no name file, so `as_org` is nil for every ASN until the first update.
 
-The `org_names` Tier B source (on by default) fills the rest on your own server. The gem downloads ipverse's `as.csv` (~6MB, weekly, from ipverse's repository, never through OpenASN) and uses it only where the CC0 sidecar has no name. Those names are RIR WHOIS records. Your server fetches them for its own use, and you are responsible for that use under the registries' terms. Do not republish the table. Classification never depends on names. To keep only the CC0 names, turn it off:
+In the source revision the `org_names` list group (on by default) fills the rest on your own server. The gem downloads ipverse's `as.csv` (about 6 MB, weekly, from ipverse's repository and never through OpenASN) and uses it only where the CC0 sidecar has no name. Those names are RIR WHOIS records. Your server fetches them for its own use, and you are responsible for that use under the registries' terms. Do not republish the table. Classification never depends on names. To keep only the CC0 names, turn it off:
 
 ```ruby
 config.tier_b = config.tier_b.merge(org_names: false)
 ```
 
-With it off, `as_org` is nil for every ASN the CC0 sidecar does not name.
+With it off, and on RubyGems 0.3.1, `as_org` is nil for every ASN the CC0 sidecar does not name.
 
 ### Updates
 
 ```ruby
-OpenASN.update!        # refresh now → :updated | :tier_b_only | :unchanged | :locked
-OpenASN.dataset_info   # build id, origin (:seed/:data_dir), record counts, per-source Tier B status
-OpenASN.eager_load!    # load at boot instead of first lookup (~50–200ms once per process)
+OpenASN.update!        # refresh now. Returns :updated, :tier_b_only, :unchanged or :locked
+OpenASN.dataset_info   # build_id, built_at, origin (:seed or :data_dir), record counts, per-list status
+OpenASN.eager_load!    # load at boot. Otherwise the first lookup in each process loads the data
 ```
 
-Updates are atomic end to end: SHA-256 verified against the release manifest → written to temp files → `rename(2)` into place → in-memory snapshot swapped in a single assignment. Concurrent lookups never block and never see partial state; concurrent updaters (multi-worker Puma) coordinate via file lock; sibling processes pick up new data within ~5 minutes via a one-`stat()` freshness probe. Every Tier B source failure keeps last-good data and surfaces in `dataset_info` — a broken upstream can never crash your app or silently blank a signal.
+In a test with the default settings on a Linux server on December 26, 2026, `update!` returned `:updated` after 28 seconds and left 14 MB in `data_dir`. A second call returned `:unchanged`.
 
-Outbound fetches only ever speak **http/https**: the release host and every Tier B source is a remote party this gem does not control, so a `Location:` pointing at `file://`, `ftp://`, `data:` (or anything else) is refused at every redirect hop instead of followed. Cross-host redirects to http(s) are still followed — GitHub release downloads require it.
+### What changes in a running process
+
+- Each release file is checked against the SHA-256 in the release manifest, written to a temporary file and renamed into place. The in-memory snapshot is then swapped in a single assignment, so lookups in that process do not block and do not see partial state.
+- Concurrent updaters (several Puma workers, for example) coordinate through a file lock. The loser returns `:locked`.
+- In this source revision, each process checks the release manifest and the enabled list revisions on the first lookup after five minutes. Workers that share a directory can pick up a list-only update even if the core release has not changed. A reader arriving during a reload uses the previous complete snapshot. For this behavior, use the same revision in both the updater and the workers.
+- When a refresh fails, the client keeps the last usable copy. For a loaded list, check `last_error` in `OpenASN.dataset_info[:tier_b_status]`. A worker can refresh the status of an unchanged list at the next check without rebuilding the address tables.
+- Each list has its own refresh interval in the recipe file (`cadence_hours`: 12 hours for Tor exits, 24 hours for most lists, a week for some), so a list is not refetched on every call.
+
+Outbound fetches only speak **http and https**. Cross-host redirects to http(s) are followed, because GitHub release downloads require it. The source revision refuses a redirect to any other scheme (`file:`, `ftp:`, `data:`) at every hop. RubyGems 0.3.1 has no such check of its own. The gem does not filter destination addresses, so use egress controls if you need to restrict where the update job may connect.
 
 ### Rack middleware (optional)
 
@@ -286,65 +368,67 @@ Rails.application.config.middleware.use OpenASN::Middleware
 request.env["openasn.result"]&.infrastructure?
 ```
 
+The result is nil when the request IP is missing or unparseable. The middleware never raises into the request cycle.
+
+#### Trusted proxies
+
 > [!WARNING]
-> **The classic integration bug:** behind a proxy/CDN without trusted-proxy configuration, you'll classify your own load balancer on every request (everything comes back `:private` or your host's datacenter). Inside Rails the middleware uses `remote_ip` semantics (honors `config.action_dispatch.trusted_proxies`); make sure the real client IP reaches your app — e.g. with the `cloudflare-rails` gem when behind Cloudflare.
+> **The most common integration bug.** Behind a proxy or CDN without trusted-proxy configuration, you classify your own load balancer on every request, and everything comes back `:private` or as your host's data center. Inside Rails the middleware uses `remote_ip`, which honours `config.action_dispatch.trusted_proxies`. In bare Rack it reads `REMOTE_ADDR`. Make sure the real client IP reaches your app, for example with the `cloudflare-rails` gem when behind Cloudflare.
 
-## Recommended rollout: enrich first, act later (maybe never)
+## Measure network types before changing access
 
-Start where the value is certain and the risk is zero: **visibility**. Put the verdict next to every IP your team already looks at. For many apps that's the whole integration — and it's how we dogfood it ourselves.
+Start with a label in an internal view that already has the IP address. If you need aggregate counts, pass only the network type to your metrics system.
 
 ```ruby
-# 1. ENRICH — pure analytics, blocks nothing, breaks nothing:
-#    surface origin in your admin panel and audit trails…
-OpenASN.try_lookup(user.signup_ip)&.label   # "Residential ISP" / "VPN" / "Hosting / datacenter"
-
-#    …and/or log it on the flows you care about:
-class RegistrationsController < ApplicationController
-  def create
-    Rails.logger.info(openasn: OpenASN.lookup(request.remote_ip).to_h.merge(flow: "signup"))
-    # … existing signup logic unchanged
-  end
-end
-
-# 2. If (and only if) your OWN data says you have an abuse problem worth the
-#    friction, act — prefer step-up verification (email confirm, captcha,
-#    phone) over hard blocks:
-Rack::Attack.blocklist("openasn: infrastructure on signup") do |req|
-  req.post? && req.path == "/signup" && OpenASN.lookup(req.ip).infrastructure?
-end
+result = OpenASN.try_lookup(request.remote_ip)
+result&.label    # display in an authorized view
+result&.verdict  # a dimension for existing counters
 ```
 
-**Who should NOT rely on this:** banks, crypto exchanges, KYC flows, high-chargeback marketplaces — you need paid behavioral intelligence (MaxMind Anonymous IP/Residential Proxy, IPQS…). OpenASN is your prefilter at most.
+Check which sources matched and how many legitimate users would be affected before changing a flow. A VPN provider, a corporate gateway or a cloud desktop can serve many people. A mail client can open a confirmation link for the recipient. The label alone cannot establish intent. If your own evidence warrants another verification step, make sure legitimate users can complete it.
 
-## What you can and cannot conclude (honesty section)
+## What you can and cannot conclude
 
-**Can:** recognize known infrastructure with high confidence; identify network type; explain every verdict (`sources`); do it all offline with zero latency budget and zero privacy leakage (user IPs never leave your server).
+**Can:** name the network that announces an address in the build you have loaded. Report whether the address or its network is on the hosting, VPN, Tor, relay and gateway lists that build and your fetched lists contain. Show which rule and source decided (`sources`, and `explain` in the source revision). Do all of it without sending the looked-up address anywhere.
 
-**Cannot:** detect residential proxies (structurally invisible offline — that's why the paid products exist); prove any IP is safe; outrun VPN infrastructure churn beyond nightly + Tier B cadence; promise IPv6 range-overlay parity (v6 VPN signal rides ASN-level data; documented lower confidence).
+**Cannot:**
+
+- Tell you who sent a request, or whether a person or a program sent it.
+- Prove that a VPN or proxy is in use, or that one is not.
+- Detect residential proxies.
+- Prove that an address is safe.
+- Stay current between updates. Networks and lists change, and the published build can be more than a day old.
+- Give IPv6 the same range coverage as IPv4. The VPN and data center range overlays are IPv4 only, so IPv6 relies on ASN-level flags and on the fetched lists that include IPv6.
+- Locate a person or a device.
+
+**About privacy.** A lookup makes no network request. An update does: your server contacts GitHub and each list's publisher, and those requests carry the gem's User-Agent and no looked-up address.
 
 ## Performance
 
-Measured on the bundled real dataset (433k+ IPv4 ranges, 125k+ IPv6, full overlays), pure Ruby, no C extensions:
+Lookups are a binary search over packed records, in pure Ruby with no C extension. Measured cost per lookup:
 
-| mode | lookup | throughput | memory |
-|---|---|---|---|
-| `:packed` (default) | ~15µs | ~68k/sec/core | ~11MB data |
-| `:arrays` | ~9µs | ~108k/sec/core | ~40MB data |
+| Setup | `:packed` (default) | `:arrays` |
+|---|---|---|
+| Bundled snapshot only, Apple M-series laptop (project measurement, 2026-07-04) | about 15 µs | about 9 µs |
+| Bundled snapshot only, GitHub shared CI runners (same date) | about 24 µs | about 12 µs |
+| Bundled snapshot only, shared Linux server, Ruby 4.0.5 (2026-12-26) | about 27 µs | about 14 µs |
+| After `update!` with the 39 default lists loaded, same Linux server | about 130 µs | not measured |
 
-(Apple M-series, canonical-data only; GitHub's shared CI runners measure ~24µs packed / ~12µs arrays. CI asserts a generous 100µs ceiling as a regression tripwire.) Enabling many Tier B overlays adds a few µs per active overlay; with all defaults loaded (~11 overlays) a full lookup is ~35µs on Apple Silicon, still tens of thousands per second per core. Run `rake bench` to measure on your hardware.
+Every fetched list adds work to each lookup, so the lists you enable set the real cost. The figures are single runs on shared machines and will differ on yours. Run `rake bench` to measure the bundled snapshot on your hardware. CI fails if a packed lookup on the bundled snapshot exceeds 100 µs, as a guard against algorithmic regressions.
+
+Memory: `:packed` holds the two data files in memory as binary strings (9.6 MB for the build of 2026-12-26). `:arrays` unpacks them into integer arrays and uses several times that.
 
 ## Data provenance & licensing
 
-Every byte in the dataset is traceable. It is compiled nightly from:
-- an IP→ASN backbone that OpenASN's own code recomputes from [RouteViews](https://www.routeviews.org/) BGP RIB dumps (CC BY 4.0, facts only);
-- CC0/MIT-licensed sources: [ipverse/as-metadata](https://github.com/ipverse/as-metadata), [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn) (X4B's own inputs only), [brianhama/bad-asn-list](https://github.com/brianhama/bad-asn-list) and Wikidata;
-- OpenASN's own curated corrections.
+Each published build records where its inputs came from. It is compiled from:
 
-Releases include source receipts in `manifest.json` and source terms in [ATTRIBUTION.md](https://github.com/openasn/openasn/blob/main/ATTRIBUTION.md). OpenASN dedicates its own database contributions to CC0. Keep upstream attribution and MIT notices with redistributed data. `OpenASN.update!` downloads and verifies the credit file whenever the release includes one. Optional overlays come separately from their providers under their own terms.
+- an IP to ASN backbone that OpenASN's own code recomputes from [RouteViews](https://www.routeviews.org/) BGP RIB dumps (CC BY 4.0, facts only)
+- CC0 and MIT-licensed sources: [ipverse/as-metadata](https://github.com/ipverse/as-metadata), [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn) (X4B's own hand-curated inputs only), [brianhama/bad-asn-list](https://github.com/brianhama/bad-asn-list) and Wikidata
+- OpenASN's own curated corrections
 
-The gem bundles a seed copy of that dataset. Its credits travel with it in [`lib/openasn/data/seed/ATTRIBUTION.md`](lib/openasn/data/seed/ATTRIBUTION.md). *This product utilizes data provided by RouteViews (www.routeviews.org). Use of this data is subject to the CC BY 4.0 license.*
+Releases include source receipts in `manifest.json` (URL, licence and fetch time per source) and source terms in [ATTRIBUTION.md](https://github.com/openasn/openasn/blob/main/ATTRIBUTION.md). OpenASN dedicates its own database contributions to CC0. Keep upstream attribution and MIT notices with redistributed data. `OpenASN.update!` downloads and verifies the credit file whenever the release includes one. Lists your server fetches come from their publishers under their own terms.
 
-Sibling of [`nondisposable`](https://github.com/rameerez/nondisposable) (disposable-email blocking) and [`trackdown`](https://github.com/rameerez/trackdown) (IP geolocation) — same philosophy: boring, offline, production-grade primitives for Rails apps.
+The gem bundles a snapshot of that dataset. In the source revision its credits travel with it in [`lib/openasn/data/seed/ATTRIBUTION.md`](lib/openasn/data/seed/ATTRIBUTION.md). *This product utilizes data provided by RouteViews (www.routeviews.org). Use of this data is subject to the CC BY 4.0 license.*
 
 ## Development
 
@@ -353,13 +437,31 @@ bundle install
 bundle exec rake test    # full suite, offline (WebMock)
 rake bench               # lookup latency on your machine
 rake seed:refresh        # pull the latest data release into lib/openasn/data/seed/
-rake seed:verify         # check the bundled seed against its own manifest.json (offline)
+rake seed:verify         # check the bundled snapshot against its own manifest.json (offline)
 ```
+
+### Check a release against the full panel
+
+Use the [spotchecks.yml](https://github.com/openasn/openasn/blob/main/spotchecks.yml) that belongs with the release. Set both paths and run this command from the gem checkout.
+
+```bash
+OPENASN_CONFORMANCE_DIR=/path/to/openasn-data \
+OPENASN_CONFORMANCE_PANEL=/path/to/openasn/spotchecks.yml \
+bundle exec rake conformance
+```
+
+The task copies and verifies the native files in a temporary directory, prints the build ID, panel digest and counts, and checks every verdict, ordered source list and specified ASN. Client-only rows use local fixture ranges built from the bundled recipes. Your installed lists stay untouched. An invalid release or missing checksum stops the run, even if the bundled seed works.
 
 ## Contributing
 
-Bug reports and pull requests are welcome on GitHub at https://github.com/openasn/openasn-ruby. Wrong verdict for an IP? That's usually a *data* issue — check `result.sources` and open it against [openasn/openasn](https://github.com/openasn/openasn) (the override files are one sourced line per PR).
+Bug reports and pull requests are welcome at https://github.com/openasn/openasn-ruby.
+
+**Wrong verdict for an IP?** That is usually a *data* issue, not a gem bug. Check `result.sources`, then report it at [openasn.com/corrections/new](https://openasn.com/corrections/new) with a source we can check. If you already have the fix, the override files in [openasn/openasn](https://github.com/openasn/openasn) take one sourced line per pull request ([how to contribute](https://github.com/openasn/openasn/blob/main/CONTRIBUTING.md)).
+
+## From the maintainer
+
+Related gems for Rails apps: [`nondisposable`](https://github.com/rameerez/nondisposable) (disposable e-mail checks) and [`trackdown`](https://github.com/rameerez/trackdown) (IP geolocation). The maintainer also sells [RailsFast](https://railsfast.com/?ref=openasn), a Rails starter template.
 
 ## License
 
-The gem is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT).
+The gem is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT). The bundled data has its own terms, described under [Data provenance & licensing](#data-provenance--licensing).

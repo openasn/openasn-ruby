@@ -3,7 +3,7 @@
 require_relative "binary_format"
 
 module OpenASN
-  # The answer to "where is this IP really coming from?". Immutable.
+  # The network and signals matched by a local lookup. Immutable.
   #
   # Verdict-first design: `verdict` is the closed enum; the predicates are
   # sugar. There is deliberately NO `suspicious?` — that's a policy word,
@@ -22,15 +22,13 @@ module OpenASN
       enterprise_gateway education government cgnat private unknown
     ].freeze
 
-    # High-confidence "this is infrastructure, not an eyeball connection".
+    # Network categories that can indicate shared infrastructure. See
+    # sources for the scope of the match. A single range can serve many uses.
     INFRASTRUCTURE_VERDICTS = %i[hosting vpn tor_exit].freeze
 
-    # "Very likely a human being on the other end" — including the classes
-    # people wrongly block: relay users are paying iCloud+ customers,
-    # CGNAT/mobile IPs are hundreds of people each, enterprise gateways are
-    # entire offices. Note the deliberate asymmetry: business/education/
-    # government/unknown are NEITHER infrastructure nor likely_human — your
-    # app decides those.
+    # Legacy convenience predicate for common access networks. It cannot
+    # identify a person or exclude automation. Business, education,
+    # government and unknown intentionally match neither predicate.
     LIKELY_HUMAN_VERDICTS = %i[residential_isp mobile relay cgnat enterprise_gateway].freeze
 
     # Short human-readable names for every verdict — what you'd print in an
