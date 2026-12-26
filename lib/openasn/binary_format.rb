@@ -69,15 +69,48 @@ module OpenASN
       (hi << 64) | lo
     end
 
+    # FORMAT.md: the records of a layer are sorted ascending by start and do
+    # not overlap. A binary search over anything else never fails, it just
+    # answers wrongly, so range bytes nobody has vouched for (a fetched list
+    # read back from disk) are checked once, when they are loaded, in a
+    # single pass. Comparing the raw big-endian addresses is comparing the
+    # numbers (see PackedBase). -> the record count
+    def check_ranges!(bytes, family)
+      asz = addr_size(family)
+      rec = overlay_rec_size(family)
+      raise FormatError, "#{family} ranges end in a partial record" unless (bytes.bytesize % rec).zero?
+
+      previous_end = nil
+      offset = 0
+      while offset < bytes.bytesize
+        first = bytes.byteslice(offset, asz)
+        last = bytes.byteslice(offset + asz, asz)
+        raise FormatError, "#{family} range #{offset / rec} ends before it starts" if last < first
+        if previous_end && first <= previous_end
+          raise FormatError, "#{family} ranges are not sorted and disjoint at record #{offset / rec}"
+        end
+
+        previous_end = last
+        offset += rec
+      end
+      bytes.bytesize / rec
+    end
+
     # Parse a full OASN artifact into its layers.
     # -> { family:, build_ts:, base: BaseLayer, vpn: OverlayLayer, dc: OverlayLayer, relay: OverlayLayer }
     def parse_artifact(bytes, mode: :packed)
       raise FormatError, "not an OASN artifact (bad magic)" unless bytes[0, 4] == MAGIC
 
+      raise FormatError, "truncated OASN header" if bytes.bytesize < HEADER_SIZE
+
       version = bytes.getbyte(4)
       raise FormatError, "unsupported OASN format_version #{version} (this gem speaks v#{FORMAT_VERSION}); update the openasn gem" unless version == FORMAT_VERSION
 
-      family = bytes.getbyte(5) == 0x04 ? :ipv4 : :ipv6
+      family = case bytes.getbyte(5)
+               when 0x04 then :ipv4
+               when 0x06 then :ipv6
+               else raise FormatError, "invalid address family in OASN header"
+               end
       build_ts = bytes[8, 8].unpack1("Q>")
       base_n, vpn_n, dc_n, relay_n = bytes[16, 16].unpack("NNNN")
 
@@ -351,10 +384,16 @@ module OpenASN
       # Local writer, used only for Tier B name tables (maps_to "as_org")
       # the gem fetched itself. It writes the same OORG v1 bytes as the
       # canonical sidecar, so one reader serves both. pairs: [[asn, name], ...]
-      # in any order; the last name wins for a duplicate ASN.
+      # in any order; the last name wins for a duplicate ASN. A number that
+      # is not a u32 is dropped: packed, it would wrap into another ASN's
+      # slot and leave an index no reader can search.
       def self.pack(pairs)
         names = {}
-        pairs.each { |asn, name| names[asn] = truncate_utf8(name.to_s.strip, MAX_NAME_BYTES) }
+        pairs.each do |asn, name|
+          next unless asn.is_a?(Integer) && asn.between?(0, 0xFFFF_FFFF)
+
+          names[asn] = truncate_utf8(name.to_s.strip, MAX_NAME_BYTES)
+        end
         names.reject! { |_, n| n.empty? }
         index = +"".b
         blob = +"".b
@@ -378,6 +417,7 @@ module OpenASN
       def size = @count
 
       def initialize(bytes)
+        raise FormatError, "truncated OORG header" if bytes.bytesize < ORG_HEADER_SIZE
         raise FormatError, "not an OORG file (bad magic)" unless bytes[0, 4] == ORG_MAGIC
         raise FormatError, "unsupported OORG version #{bytes.getbyte(4)}" unless bytes.getbyte(4) == 0x01
 
@@ -386,8 +426,11 @@ module OpenASN
         @blob_base = ORG_HEADER_SIZE + @count * 8
         expected = @blob_base + @blob_size
         raise FormatError, "OORG truncated: #{bytes.bytesize} bytes, header implies #{expected}" unless bytes.bytesize == expected
+
+        check_index!
       end
 
+      # nil when the ASN has no entry, and when its entry has no name.
       def name(asn)
         lo = 0
         hi = @count - 1
@@ -400,10 +443,48 @@ module OpenASN
             lo = mid + 1
           else
             nxt = mid + 1 < @count ? @bytes[ORG_HEADER_SIZE + (mid + 1) * 8 + 4, 4].unpack1("N") : @blob_size
+            return nil if nxt == off
+
             return @bytes[@blob_base + off, nxt - off].force_encoding(Encoding::UTF_8)
           end
         end
         nil
+      end
+
+      private
+
+      # The index has to be searchable and every name has to lie inside the
+      # blob, or a lookup either misses names that are there or raises. So:
+      # ASNs strictly ascending, offsets never descending and never past the
+      # blob. A name's length is the next offset minus its own (FORMAT.md),
+      # which makes two equal offsets an entry without a name, not an error.
+      # One pass over the index, once, when the file is loaded.
+      def check_index!
+        return if @count.zero?
+
+        index = @bytes.unpack("N#{@count * 2}", offset: ORG_HEADER_SIZE)
+        previous_asn = -1
+        previous_offset = 0
+        position = 0
+        while position < index.length
+          asn = index[position]
+          offset = index[position + 1]
+          raise FormatError, "OORG index is not sorted by ASN at entry #{position / 2}" unless asn > previous_asn
+          unless offset >= previous_offset && offset <= @blob_size
+            raise FormatError, "invalid OORG name offset at entry #{position / 2}"
+          end
+
+          # UTF-8 bytes for the whole blob alone do not ensure that an
+          # index offset falls on a character boundary.
+          finish = index[position + 3] || @blob_size
+          if finish >= offset && finish <= @blob_size
+            name = @bytes.byteslice(@blob_base + offset, finish - offset).force_encoding(Encoding::UTF_8)
+            raise FormatError, "invalid UTF-8 in OORG name at entry #{position / 2}" unless name.valid_encoding?
+          end
+          previous_asn = asn
+          previous_offset = offset
+          position += 2
+        end
       end
     end
   end

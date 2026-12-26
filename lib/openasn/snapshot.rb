@@ -16,7 +16,7 @@ module OpenASN
     Family = Struct.new(:base, :vpn, :dc, :relay, keyword_init: true)
 
     attr_reader :v4, :v6, :orgs, :overlays, :build_id, :build_ts, :loaded_at,
-                :origin, :tier_b_status, :record_counts, :provenance
+                :origin, :tier_b_status, :record_counts, :provenance, :lists, :tier_b_integrity
 
     # Build from the best available data:
     #   1. data_dir artifacts (downloaded by the updater) when present+valid
@@ -26,9 +26,20 @@ module OpenASN
     # fine must not take the app down); we log and fall back to the seed,
     # and the next update cycle re-downloads. If the bundled seed itself
     # fails to parse, the gem is broken and raising IS correct.
-    def self.build(config)
+    #
+    # previous: the snapshot this process is serving, if any. Its lists stand
+    # in for the ones the disk cannot back right now (OverlayStore#load_lists).
+    # keep_release: a process that already serves a release keeps it when the
+    # one on disk cannot be used, and still takes every list it can read
+    # (Dataset#maybe_reload_from_disk). A first load and an explicit reload
+    # leave it off: they answer from the disk, or else from the seed.
+    def self.build(config, previous: nil, keep_release: false)
       data_dir = config.data_dir
       mode = config.memory_mode
+      load_lists = lambda do
+        OverlayStore.new(data_dir).load_lists(config.enabled_tier_b_source_ids, mode,
+                                              logger: config.logger, previous: previous&.lists || {})
+      end
 
       origin = :data_dir
       begin
@@ -37,6 +48,10 @@ module OpenASN
 
         v4_parsed, v6_parsed = parse_pair(v4_bytes, v6_bytes, mode)
       rescue StandardError => e
+        if keep_release && previous
+          report_kept_release(config.logger, previous, e)
+          return previous.with_lists(load_lists.call, loaded_at: Time.now.utc)
+        end
         unless e.is_a?(Errno::ENOENT)
           config.logger.warn("openasn: data_dir artifacts unusable (#{e.message}); falling back to bundled seed")
         end
@@ -48,13 +63,22 @@ module OpenASN
       end
 
       orgs = load_orgs(data_dir, config, manifest)
-      store = OverlayStore.new(data_dir)
-      ids = config.enabled_tier_b_source_ids
-      sources = store.state["sources"].slice(*ids)
-      overlays = store.load(ids, mode, sources: sources)
-      recipe_orgs = store.load_names(ids)
+      new(v4_parsed, v6_parsed, orgs, load_lists.call, manifest, origin)
+    end
 
-      new(v4_parsed, v6_parsed, orgs, overlays, manifest, origin, store, recipe_orgs: recipe_orgs, sources: sources)
+    # Say what this process goes on serving, which is not what a process
+    # starting now would get ("falling back to bundled seed"). A data_dir
+    # that simply holds no release is the normal state of a process that
+    # is on the seed, and is not worth a line.
+    def self.report_kept_release(logger, previous, error)
+      missing = error.is_a?(Errno::ENOENT)
+      problem = missing ? "data_dir artifacts are missing" : "data_dir artifacts unusable (#{error.message})"
+      if previous.origin == :data_dir
+        release = previous.build_id ? "build #{previous.build_id}" : "the release"
+        logger.warn("openasn: #{problem}; keeping #{release} already in memory")
+      elsif !missing
+        logger.warn("openasn: #{problem}; staying on the bundled seed")
+      end
     end
 
     def self.parse_pair(v4_bytes, v6_bytes, mode)
@@ -72,7 +96,9 @@ module OpenASN
       mf = File.join(data_dir, "manifest.json")
       return nil unless File.exist?(v4) && File.exist?(v6)
 
-      manifest = File.exist?(mf) ? JSON.parse(File.read(mf)) : {}
+      manifest = File.exist?(mf) ? read_manifest(File.binread(mf)) : {}
+      raise IntegrityError, "manifest.json is not a release manifest" unless manifest.is_a?(Hash)
+
       # Verify the exact bytes to be parsed. Re-opening the paths after
       # verification can pick up a newer release during the rename loop.
       ipv4 = File.binread(v4)
@@ -83,9 +109,37 @@ module OpenASN
       [ipv4, ipv6, manifest]
     end
 
+    def self.read_manifest(bytes)
+      text = bytes.dup.force_encoding(Encoding::UTF_8)
+      raise IntegrityError, "release manifest is not UTF-8" unless text.valid_encoding?
+
+      JSON.parse(text)
+    end
+
+    def self.manifest_files(manifest)
+      raise IntegrityError, "manifest.json is not a release manifest" unless manifest.is_a?(Hash)
+
+      entries = manifest["files"]
+      # A legacy or manual install: artifacts copied in beside a manifest
+      # that pins nothing, whether it leaves `files` out or writes it as
+      # null or []. There is nothing to compare, and the artifacts still
+      # have to parse. The updater never installs such a manifest (it
+      # requires both artifacts to be pinned), so this is not a way around
+      # the check for a release it downloaded.
+      return {} if entries.nil? || entries == []
+
+      unless entries.is_a?(Array) && entries.all? { |f| f.is_a?(Hash) && f["name"].is_a?(String) && !f["name"].strip.empty? }
+        raise IntegrityError, "invalid manifest file list"
+      end
+      by_name = entries.to_h { |f| [f["name"], f] }
+      raise IntegrityError, "duplicate manifest file" unless by_name.size == entries.size
+
+      by_name
+    end
+
     def self.verify_manifest_hashes!(manifest, files)
-      by_name = (manifest["files"] || []).to_h { |f| [f["name"], f] }
-      return if by_name.empty? # legacy/manual installs without checksums still parse through FORMAT.md.
+      by_name = manifest_files(manifest)
+      return if by_name.empty?
 
       files.each do |name, input|
         expected = by_name.dig(name, "sha256")
@@ -115,12 +169,10 @@ module OpenASN
       nil
     end
 
-    def initialize(v4_parsed, v6_parsed, orgs, overlays, manifest, origin, store, recipe_orgs: nil, sources: store.state["sources"])
+    def initialize(v4_parsed, v6_parsed, orgs, lists, manifest, origin)
       @v4 = Family.new(base: v4_parsed[:base], vpn: v4_parsed[:vpn], dc: v4_parsed[:dc], relay: v4_parsed[:relay])
       @v6 = Family.new(base: v6_parsed[:base], vpn: v6_parsed[:vpn], dc: v6_parsed[:dc], relay: v6_parsed[:relay])
       @orgs = orgs
-      @recipe_orgs = recipe_orgs
-      @overlays = overlays.freeze
       @build_id = manifest["build_id"]
       @provenance = Snapshot.provenance_from(manifest)
       @build_ts = v4_parsed[:build_ts]
@@ -130,33 +182,7 @@ module OpenASN
         base_ipv4: @v4.base.count, vpn_ipv4: @v4.vpn.count, dc_ipv4: @v4.dc.count,
         base_ipv6: @v6.base.count
       }.freeze
-      @tier_b_status = build_tier_b_status(sources)
-      # Precomputed (family, maps_to) -> [[entry, layer], ...] index. The old
-      # per-lookup filter_map was fine at 8 overlays but allocation-heavy at
-      # 18+ (measured: 42us/lookup vs 15us overlay-less with 11 overlays -
-      # most of the gap was these throwaway arrays, not the binary searches).
-      # The snapshot is immutable, so build the index exactly once.
-      @overlay_index = {}
-      # Parallel index keyed by the optional `role` descriptor ("verified_crawler")
-      # so provider attribution for roles costs the same single hash fetch as a
-      # maps_to lookup and never scans the overlay list.
-      @role_index = {}
-      @overlays.each do |o|
-        { ipv4: o.v4, ipv6: o.v6 }.each do |fam, layer|
-          next unless layer
-
-          (@overlay_index[[fam, o.maps_to]] ||= []) << [o, layer].freeze
-          (@role_index[[fam, o.role]] ||= []) << [o, layer].freeze if o.role
-        end
-      end
-      @overlay_index.each_value(&:freeze)
-      @overlay_index.freeze
-      @role_index.each_value(&:freeze)
-      @role_index.freeze
-      # Every distinct "flag:<name>" overlay present, so the classifier can
-      # surface context flags for sources added to fetch-manifest.json AFTER
-      # this gem shipped instead of only the two it was compiled knowing about.
-      @context_flag_maps_to = @overlays.map(&:maps_to).uniq.select { |m| m.to_s.start_with?("flag:") }.freeze
+      install_lists(lists)
       freeze
     end
 
@@ -249,36 +275,80 @@ module OpenASN
       Time.now.to_i - @build_ts
     end
 
-    # The data has the same revision. A fresh check or failure only
-    # replaces the small status map. Existing readers keep their own view.
-    def with_source_status(sources)
-      status = build_tier_b_status(sources)
-      return self if status == @tier_b_status
+    # The same release with other lists. A process that already serves a
+    # release keeps it this way when the one on disk cannot be used, and
+    # still takes every list that can (Snapshot.build keep_release:).
+    def with_lists(lists, loaded_at: @loaded_at)
+      # Nothing to swap in: readers keep the snapshot they have.
+      return self if OverlayStore.unchanged?(@lists, lists)
 
       copy = dup
-      copy.instance_variable_set(:@tier_b_status, status)
+      copy.install_lists(lists)
+      copy.instance_variable_set(:@loaded_at, loaded_at)
       copy.freeze
     end
 
-    private
+    # Both snapshots answer from the very same parsed artifacts.
+    def same_release?(other)
+      @v4.equal?(other.v4) && @v6.equal?(other.v6)
+    end
 
-    def build_tier_b_status(state)
-      status = @overlays.to_h do |o|
-        s = state[o.id] || {}
-        [o.id.to_sym, {
-          maps_to: o.maps_to, fetched_at: s["fetched_at"],
-          records: { ipv4: s["records_ipv4"], ipv6: s["records_ipv6"] },
-          last_error: s["last_error"]
-        }]
-      end
-      # Name tables have no ranges, so they are not overlays; report them too.
-      state.each do |id, s|
-        next unless s["maps_to"] == "as_org" && !status.key?(id.to_sym)
+    # The data has the same revision. A fresh check or failure only
+    # replaces the small status map: no address table is reparsed and the
+    # lookup indexes are the same objects. Existing readers keep their own
+    # view. -> self when nothing changed (OverlayStore#refresh_status).
+    def with_source_status(sources, store:, logger:)
+      lists = store.refresh_status(@lists, sources, logger: logger)
+      return self if lists.equal?(@lists)
 
-        status[id.to_sym] = { maps_to: "as_org", fetched_at: s["fetched_at"],
-                              records: { names: s["records_names"] }, last_error: s["last_error"] }
+      copy = dup
+      copy.install_list_status(lists)
+      copy.freeze
+    end
+
+    protected
+
+    # Everything a snapshot derives from its lists. The snapshot is
+    # immutable, so each index is built exactly once per set of lists.
+    def install_lists(lists)
+      install_list_status(lists)
+      data = lists.values.map(&:data)
+      @recipe_orgs = data.grep(BinaryFormat::OrgIndex).first
+      @overlays = data.grep(OverlayStore::Entry).freeze
+      # Precomputed (family, maps_to) -> [[entry, layer], ...] index. The old
+      # per-lookup filter_map was fine at 8 overlays but allocation-heavy at
+      # 18+ (measured: 42us/lookup vs 15us overlay-less with 11 overlays -
+      # most of the gap was these throwaway arrays, not the binary searches).
+      @overlay_index = {}
+      # Parallel index keyed by the optional `role` descriptor ("verified_crawler")
+      # so provider attribution for roles costs the same single hash fetch as a
+      # maps_to lookup and never scans the overlay list.
+      @role_index = {}
+      @overlays.each do |o|
+        { ipv4: o.v4, ipv6: o.v6 }.each do |fam, layer|
+          next unless layer
+
+          (@overlay_index[[fam, o.maps_to]] ||= []) << [o, layer].freeze
+          (@role_index[[fam, o.role]] ||= []) << [o, layer].freeze if o.role
+        end
       end
-      status.freeze
+      @overlay_index.each_value(&:freeze)
+      @overlay_index.freeze
+      @role_index.each_value(&:freeze)
+      @role_index.freeze
+      # Every distinct "flag:<name>" overlay present, so the classifier can
+      # surface context flags for sources added to fetch-manifest.json AFTER
+      # this gem shipped instead of only the two it was compiled knowing about.
+      @context_flag_maps_to = @overlays.map(&:maps_to).uniq.select { |m| m.to_s.start_with?("flag:") }.freeze
+    end
+
+    # What the lists say about themselves, apart from their data. A list
+    # that could not be served has no status (:omitted in tier_b_integrity).
+    def install_list_status(lists)
+      @lists = lists.freeze
+      by_id = lists.transform_keys(&:to_sym)
+      @tier_b_status = by_id.transform_values(&:status).compact.freeze
+      @tier_b_integrity = by_id.transform_values(&:integrity).freeze
     end
   end
 end

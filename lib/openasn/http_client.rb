@@ -35,12 +35,12 @@ module OpenASN
     # -> Response | :not_modified. Raises on HTTP errors / timeouts.
     def get(url, etag: nil)
       headers = { "User-Agent" => @user_agent, "Accept-Encoding" => "identity" }
-      headers["If-None-Match"] = etag if etag
+      headers["If-None-Match"] = etag if etag.is_a?(String) && !etag.strip.empty?
 
       response = request(Net::HTTP::Get, url, headers, MAX_REDIRECTS)
       case response
       when Net::HTTPNotModified then :not_modified
-      when Net::HTTPSuccess then Response.new(body: response.body, etag: response["etag"])
+      when Net::HTTPOK then Response.new(body: response.body, etag: response["etag"])
       else raise UpdateError, "HTTP #{response.code} for #{url}"
       end
     end
@@ -51,7 +51,7 @@ module OpenASN
                   "Content-Type" => "application/x-www-form-urlencoded" }
       response = request(Net::HTTP::Post, url, headers, MAX_REDIRECTS, URI.encode_www_form(form))
       case response
-      when Net::HTTPSuccess then Response.new(body: response.body, etag: response["etag"])
+      when Net::HTTPOK then Response.new(body: response.body, etag: response["etag"])
       else raise UpdateError, "HTTP #{response.code} for #{url}"
       end
     end
@@ -70,11 +70,14 @@ module OpenASN
       request = method.new(uri, headers)
       request.body = body if body
       response = http.request(request)
-      # Ruby models 304 Not Modified as a 3xx response, but it is not a
-      # redirect and correctly has no Location header. Return it to #get so
-      # conditional GETs are clean :not_modified events instead of noisy
-      # keep-stale failures.
-      if response.is_a?(Net::HTTPRedirection) && !response.is_a?(Net::HTTPNotModified)
+      # Redirects deliberately discard conditional headers. A 304 is valid
+      # only for the hop that actually sent the validator.
+      if response.is_a?(Net::HTTPNotModified)
+        raise IntegrityError, "unexpected HTTP 304 without If-None-Match" unless headers["If-None-Match"]
+
+        return response
+      end
+      if response.is_a?(Net::HTTPRedirection)
         location = response["location"]
         raise UpdateError, "redirect without Location from #{url}" if location.nil?
 

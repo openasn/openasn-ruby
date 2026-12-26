@@ -140,16 +140,31 @@ module OpenASN
 
     # -> true when any overlay changed (snapshot reload needed)
     def execute(force: false)
+      # A newer client owns this store (OverlayStore#unsupported_schema?).
+      # Nothing fetched now could be saved, so no request is made at all,
+      # not even a forced one.
+      if @store.unsupported_schema?
+        @logger.warn("openasn: unsupported overlay state schema in overlays/state.json; " \
+                     "leaving the lists to the client that wrote it (update the openasn gem to refresh them)")
+        return false
+      end
+
       manifest = load_manifest
-      return false unless manifest
+      return false unless manifest.is_a?(Hash) && manifest["sources"].is_a?(Array)
 
       enabled = @config.enabled_tier_b_source_ids
       changed = false
-      (manifest["sources"] || []).each do |source|
+      manifest["sources"].each do |source|
+        next unless source.is_a?(Hash)
+
         id = source["id"]
         next unless enabled.include?(id)
+        unless source["maps_to"].is_a?(String) && %w[role provider].all? { |key| source[key].nil? || source[key].is_a?(String) }
+          @logger.warn("openasn: invalid fields for tier B source #{id}, skipping")
+          next
+        end
 
-        unless Parsers.known?(source["parser"])
+        unless source["parser"].is_a?(String) && Parsers.known?(source["parser"])
           @logger.warn("openasn: tier B source #{id} uses unknown parser #{source['parser'].inspect} — " \
                        "skipping (update the openasn gem to pick it up)")
           next
@@ -174,7 +189,7 @@ module OpenASN
         next unless File.exist?(path)
 
         return JSON.parse(File.read(path))
-      rescue JSON::ParserError => e
+      rescue JSON::ParserError, SystemCallError => e
         @logger.warn("openasn: unreadable fetch-manifest at #{path} (#{e.message})")
       end
       nil
@@ -192,26 +207,20 @@ module OpenASN
         return false
       end
 
-      etag = urls.length == 1 && !force ? @store.source_state(id)["etag"] : nil
+      identity = OverlayStore.etag_for(source, urls.first) if urls.size == 1
+      previous = @store.conditional_entry(source, identity: identity) unless force
       tokens = []
       new_etag = nil
-      not_modified = false
-
       urls.each do |url|
-        response = fetch_source_url(source, url, etag)
+        response = fetch_source_url(source, url, previous&.fetch("etag"))
         if response == :not_modified
-          not_modified = true
-          break
+          @store.record_fresh(id, previous)
+          return false
         end
-        new_etag = response.etag if urls.length == 1
+        new_etag = response.etag if identity
         tokens.concat(Parsers.parse(source["parser"], response.body))
       end
       tokens = resolve_hostnames(tokens, source)
-
-      if not_modified
-        @store.record_fresh(id)
-        return false
-      end
 
       ranges = CidrUtils.ranges_by_family(tokens)
       # Never let a third party's file put IANA special-purpose space into a
@@ -227,7 +236,7 @@ module OpenASN
       end
 
       @store.write(id, maps_to: source["maps_to"], provider: source["provider"],
-                       role: source["role"], etag: new_etag, ranges_by_family: ranges)
+                       role: source["role"], etag: new_etag, etag_for: identity, ranges_by_family: ranges)
       @logger.info("openasn: tier B #{id}: #{ranges[:ipv4].length} v4 + #{ranges[:ipv6].length} v6 ranges")
       true
     rescue StandardError => e
@@ -254,10 +263,11 @@ module OpenASN
         return false
       end
 
-      etag = force ? nil : @store.source_state(id)["etag"]
-      response = fetch_source_url(source, url, etag)
+      identity = OverlayStore.etag_for(source, url)
+      previous = @store.conditional_entry(source, identity: identity) unless force
+      response = fetch_source_url(source, url, previous&.fetch("etag"))
       if response == :not_modified
-        @store.record_fresh(id)
+        @store.record_fresh(id, previous)
         return false
       end
 
@@ -268,7 +278,7 @@ module OpenASN
         return false
       end
 
-      @store.write_names(id, provider: source["provider"], etag: response.etag, pairs: pairs)
+      @store.write_names(id, provider: source["provider"], etag: (response.etag if identity), etag_for: identity, pairs: pairs)
       @logger.info("openasn: tier B #{id}: #{pairs.length} organization names")
       true
     rescue StandardError => e
@@ -328,7 +338,8 @@ module OpenASN
       last = @store.fetched_at(id)
       return true unless last
 
-      (Time.now - last) >= (cadence_hours || 24) * 3600 * 0.99 # 1% slack so daily jobs don't skip-drift
+      cadence_hours = 24 unless cadence_hours.is_a?(Numeric)
+      (Time.now - last) >= cadence_hours * 3600 * 0.99 # 1% slack so daily jobs don't skip-drift
     end
 
     def resolve_urls(source)

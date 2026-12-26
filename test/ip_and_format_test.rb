@@ -94,6 +94,94 @@ class BinaryFormatTest < Minitest::Test
     f = OpenASN::BinaryFormat::FLAG_BAD_ASN | OpenASN::BinaryFormat::FLAG_CDN
     assert_equal %i[bad_asn cdn], OpenASN::BinaryFormat.flag_names(f)
   end
+
+  def ranges(pairs, family = :ipv4)
+    pairs.flatten.map { |address| OpenASN::BinaryFormat.pack_addr(address, family) }.join.b
+  end
+
+  def check(pairs, family = :ipv4) = OpenASN::BinaryFormat.check_ranges!(ranges(pairs, family), family)
+
+  def test_ranges_are_counted_when_whole_sorted_and_disjoint
+    assert_equal 0, check([])
+    assert_equal 1, check([[7, 7]])
+    assert_equal 3, check([[0, 5], [6, 6], [7, 0xFFFF_FFFF]]) # touching ends are still disjoint
+    high = 1 << 100
+    assert_equal 0, check([], :ipv6)
+    assert_equal 2, check([[high, high + 5], [high + 6, (1 << 128) - 1]], :ipv6)
+    assert_equal 2, check([[1, 2], [1 << 64, 1 << 65]], :ipv6) # ordered as numbers, across both halves
+  end
+
+  def test_ranges_a_search_would_answer_wrongly_from_are_refused
+    high = 1 << 100
+    { "ends before it starts" => [[[5, 1]], [[1, 2], [9, 8]], [[high + 1, high]]],
+      "not sorted and disjoint" => [[[10, 20], [1, 2]], [[1, 10], [10, 20]], [[1, 2], [1, 2]], [[1, 100], [5, 6]],
+                                    [[high, high + 9], [high + 9, high + 20]], [[1 << 64, 1 << 65], [1, 2]]] }.each do |message, cases|
+      cases.each do |pairs|
+        family = pairs.flatten.max > 0xFFFF_FFFF ? :ipv6 : :ipv4
+        error = assert_raises(OpenASN::FormatError, pairs.inspect) { check(pairs, family) }
+        assert_includes error.message, message
+        assert_includes error.message, family.to_s
+      end
+    end
+    [[:ipv4, 9], [:ipv4, 4], [:ipv6, 33], [:ipv6, 16]].each do |family, size|
+      error = assert_raises(OpenASN::FormatError) { OpenASN::BinaryFormat.check_ranges!("\x00".b * size, family) }
+      assert_includes error.message, "partial record"
+    end
+  end
+
+  def test_a_checked_list_answers_as_the_layer_built_from_it
+    bytes = ranges([[10, 20], [30, 30], [40, 50]])
+    assert_equal 3, OpenASN::BinaryFormat.check_ranges!(bytes, :ipv4)
+    %i[packed arrays].each do |mode|
+      layer = OpenASN::BinaryFormat::OverlayLayer.build(bytes, :ipv4, mode)
+      assert_equal [10, 20, 30, 40, 50], ([9, 10, 20, 21, 29, 30, 31, 40, 50, 51].select { |address| layer.cover?(address) })
+    end
+  end
+
+  # index: [[asn, offset], ...] exactly as given
+  def oorg(index, blob)
+    "OORG".b + [1, 0, 0].pack("CCn") + [index.length, blob.bytesize].pack("NN") + index.flatten.pack("N*") + blob.b
+  end
+
+  def test_an_org_entry_may_have_no_name
+    # FORMAT.md: a name runs to the next entry's offset, and the last one to
+    # the end of the blob. Two equal offsets are an entry without a name.
+    table = OpenASN::BinaryFormat::OrgIndex.new(oorg([[1, 0], [2, 0], [3, 3], [4, 3], [5, 8], [6, 8]], "OneThree"))
+    assert_equal 6, table.size
+    assert_equal [nil, "One", nil, "Three", nil, nil, nil], ((1..7).map { |asn| table.name(asn) })
+
+    alone = OpenASN::BinaryFormat::OrgIndex.new(oorg([[7, 0]], ""))
+    assert_nil alone.name(7)
+    empty = OpenASN::BinaryFormat::OrgIndex.new(oorg([], ""))
+    assert_equal 0, empty.size
+    assert_nil empty.name(7)
+  end
+
+  def test_an_org_index_nobody_could_search_is_refused
+    { "not sorted by ASN at entry 1" => [oorg([[5, 0], [3, 1]], "ab"), oorg([[5, 0], [5, 1]], "ab")],
+      "not sorted by ASN at entry 2" => [oorg([[1, 0], [9, 1], [4, 2]], "abc")],
+      "invalid OORG name offset at entry 1" => [oorg([[1, 3], [2, 0]], "abcdef"), oorg([[1, 0], [2, 7]], "abcdef")],
+      "invalid OORG name offset at entry 0" => [oorg([[1, 99]], "abcdef")] }.each do |message, tables|
+      tables.each do |bytes|
+        error = assert_raises(OpenASN::FormatError) { OpenASN::BinaryFormat::OrgIndex.new(bytes) }
+        assert_includes error.message, message
+      end
+    end
+    assert_raises(OpenASN::FormatError) { OpenASN::BinaryFormat::OrgIndex.new("OORG".b) }
+    assert_raises(OpenASN::FormatError) { OpenASN::BinaryFormat::OrgIndex.new(oorg([[1, 0]], "abc") + "x") }
+  end
+
+  def test_the_local_name_writer_packs_only_as_numbers_and_what_it_packs_reads_back
+    pack = OpenASN::BinaryFormat::OrgIndex.method(:pack)
+    wrapping = (1 << 32) + 7
+    table = OpenASN::BinaryFormat::OrgIndex.new(pack.call([[wrapping, "Wraps to seven"], [-1, "Negative"], ["7", "Text"],
+                                                           [nil, "None"], [7.0, "Float"], [0xFFFF_FFFF, "Last"],
+                                                           [7, "Seven"], [0, "Zero"], [9, " "]]))
+    assert_equal 3, table.size
+    assert_equal %w[Zero Seven Last], ([0, 7, 0xFFFF_FFFF].map { |asn| table.name(asn) })
+    assert_nil table.name(9)
+    assert_equal 0, OpenASN::BinaryFormat::OrgIndex.new(pack.call([])).size
+  end
 end
 
 class ArraysModeTest < Minitest::Test
