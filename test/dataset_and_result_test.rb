@@ -62,7 +62,7 @@ class DatasetTest < Minitest::Test
     10.times { OpenASN.dataset.reload! }
     readers.each(&:join)
 
-    assert_empty [].tap { |a| a << errors.pop until errors.empty? }
+    assert_empty([].tap { |a| a << errors.pop until errors.empty? })
   end
 
   def test_snapshot_swap_is_visible_after_reload
@@ -78,6 +78,32 @@ class DatasetTest < Minitest::Test
     refute OpenASN.data_stale_on_disk?(max_age: 100 * 365 * 86_400)
     assert OpenASN.data_stale_on_disk?(max_age: 1)
   end
+
+  # The probe has to judge the data lookups are answered from. Downloaded
+  # data is served even when the gem's seed is newer (a gem upgrade over a
+  # data_dir whose updates stopped), so a fresh seed must not hide old data.
+  def test_data_stale_on_disk_judges_downloaded_data_even_when_the_seed_is_newer
+    FixtureData.install_canonical(@test_data_dir)
+    assert_operator seed_built_at.to_i, :>, FixtureData::BUILD_TS
+    assert_equal :data_dir, OpenASN.dataset_info[:origin]
+
+    assert OpenASN.data_stale_on_disk?(max_age: seed_age + 86_400)
+  end
+
+  def test_data_stale_on_disk_judges_the_seed_when_nothing_usable_is_downloaded
+    refute OpenASN.data_stale_on_disk?(max_age: seed_age + 86_400)
+    assert OpenASN.data_stale_on_disk?(max_age: 1)
+
+    # A manifest alone is not data: lookups still come from the seed.
+    File.write(File.join(@test_data_dir, "manifest.json"), JSON.generate({ build_id: Time.now.utc.iso8601 }))
+    assert OpenASN.data_stale_on_disk?(max_age: seed_age - 60)
+  end
+
+  def seed_built_at
+    Time.iso8601(JSON.parse(File.read(File.join(OpenASN::Snapshot::SEED_DIR, "manifest.json")))["build_id"])
+  end
+
+  def seed_age = Time.now - seed_built_at
 
   def capture_log
     io = StringIO.new

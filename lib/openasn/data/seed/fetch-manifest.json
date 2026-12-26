@@ -494,7 +494,7 @@
       "cadence_hours": 24,
       "on_failure": "keep_stale",
       "enabled_default": true,
-      "notes": "First-party public relay API used by Mullvad's server list (https://mullvad.net/en/servers). Parser keeps active exact relay IPs only (ipv4_addr_in/ipv6_addr_in); do NOT widen to /24. Mozilla VPN / Firefox VPN use Mullvad infrastructure (https://www.mozilla.org/en-US/products/vpn/resource-center/vpn-servers-around-the-world/), but the egress IP cannot distinguish Mozilla users from direct Mullvad users, so provider attribution stays 'Mullvad'."
+      "notes": "First-party public relay API used by Mullvad's server list (https://mullvad.net/en/servers). Parser keeps active exact relay IPs only (ipv4_addr_in/ipv6_addr_in); do NOT widen to /24. LIMIT: these are the relays' ENTRY addresses (the `_in` fields, the address a Mullvad client connects to). The parser reads no exit address, and OpenASN has not verified that a relay sends traffic out from the same address. Read a hit as 'a listed Mullvad relay entry address', not as 'the exit address a destination site sees'; an exit address that differs from the entry address will not match this list. Mozilla VPN / Firefox VPN use Mullvad infrastructure (https://www.mozilla.org/en-US/products/vpn/resource-center/vpn-servers-around-the-world/), but no relay address, entry or exit, can distinguish Mozilla users from direct Mullvad users, so provider attribution stays 'Mullvad'."
     },
     {
       "id": "ivpn_servers",
@@ -560,7 +560,7 @@
       "cadence_hours": 24,
       "on_failure": "keep_stale",
       "enabled_default": true,
-      "notes": "First-party PrivadoVPN app server export discovered via public client tooling and verified live 2026-07-05. Parser reads servers[].ip exact exit/server IPs and ignores hostname/load/location metadata."
+      "notes": "First-party PrivadoVPN app server export discovered via public client tooling and verified live 2026-07-05. Parser reads servers[].ip exact server IPs and ignores hostname/load/location metadata. LIMIT: servers[].ip is the server address this export lists; nothing the parser reads marks it as an exit address, and OpenASN has not verified that traffic leaves from the same address. Read a hit as 'a listed PrivadoVPN server address', not as a confirmed exit."
     },
     {
       "id": "riseup_vpn",
@@ -604,7 +604,7 @@
       "cadence_hours": 24,
       "on_failure": "keep_stale",
       "enabled_default": true,
-      "notes": "OVPN's first-party client bootstrap API: the whole fleet in ONE request. REPLACES ovpn_status_servers, which fetched thirty-two status-page endpoints (one per datacenter) for the same answer - verified 2026-09-12 that both yield 96 exact IPs -> 34 merged v4 ranges, so this is a 32x reduction in requests against a provider's own infrastructure at zero data cost. Live 2026-09-12: 200, application/json, 36177 bytes, 32 datacenters. Shape: {success, datacenters:[{slug, city, ping_address, pools:[hostname], servers:[{ip, ptr, online, load, public_key, wireguard_ports}]}], shadowsocks:{...}}. The parser takes datacenters[].ping_address and datacenters[].servers[].ip and DELIBERATELY DOES NOT filter on `online` - a server briefly down is still OVPN egress, and filtering would make the overlay flap. It also reads nothing outside `datacenters`: the sibling `shadowsocks` object carries a shared credential, so this response body must never be logged. No IPv6 anywhere in the fleet. The old recipe's id is retired rather than reused because its name described a status page that is no longer the source; overlays keyed to the old id are simply never loaded once the id leaves the feature map."
+      "notes": "OVPN's first-party client bootstrap API: the whole fleet in ONE request. REPLACES ovpn_status_servers, which fetched thirty-two status-page endpoints (one per datacenter) for the same answer - verified 2026-09-12 that both yield 96 exact IPs -> 34 merged v4 ranges, so this is a 32x reduction in requests against a provider's own infrastructure at zero data cost. Live 2026-09-12: 200, application/json, 36177 bytes, 32 datacenters. Shape: {success, datacenters:[{slug, city, ping_address, pools:[hostname], servers:[{ip, ptr, online, load, public_key, wireguard_ports}]}], shadowsocks:{...}}. The parser takes datacenters[].ping_address and datacenters[].servers[].ip and DELIBERATELY DOES NOT filter on `online` - a server briefly down is still a listed OVPN server address, and filtering would make the overlay flap. LIMIT: ping_address and servers[].ip are the addresses this client bootstrap API lists for each datacenter; nothing the parser reads marks them as exit addresses, and OpenASN has not verified that traffic leaves from the same addresses. Read a hit as 'a listed OVPN server address', not as a confirmed exit. It also reads nothing outside `datacenters`: the sibling `shadowsocks` object carries a shared credential, so this response body must never be logged. No IPv6 anywhere in the fleet. The old recipe's id is retired rather than reused because its name described a status page that is no longer the source; overlays keyed to the old id are simply never loaded once the id leaves the feature map."
     },
     {
       "id": "anonine_status",

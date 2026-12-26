@@ -153,8 +153,8 @@ module OpenASN
 
     # Where this build came from, as its manifest.json states it: the data
     # and pipeline commits, the RouteViews RIB slot, and each upstream source
-    # (url, license, fetched_at) keyed by id. Older manifests (and the seed)
-    # lack some of it; missing values are nil, sources an empty Hash.
+    # (url, license, fetched_at) keyed by id. Older manifests lack some of
+    # it; missing values are nil, sources an empty Hash.
     def self.provenance_from(manifest)
       producer = manifest["export_producer"] || {}
       {

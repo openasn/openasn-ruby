@@ -1,10 +1,43 @@
 # frozen_string_literal: true
 
-require "logger"
+begin
+  require "logger"
+rescue LoadError
+  # Ruby 4.0 moved logger from the default gems to the bundled gems, so a
+  # bundle that does not list it cannot load it, and neither can a process
+  # started with --disable-gems. This gem declares no runtime dependencies,
+  # logger included, and requiring it must not fail over a log line: without
+  # ::Logger the default logger is Configuration::FallbackLogger.
+end
 require "tmpdir"
 
 module OpenASN
   class Configuration
+    # The default logger where ::Logger cannot be loaded (see the require
+    # above): Logger's severity methods and its default line format, on the
+    # same $stdout, from INFO up. It is not a full Logger. For that, add
+    # logger to the Gemfile or set config.logger.
+    class FallbackLogger
+      SEVERITIES = { debug: "DEBUG", info: "INFO", warn: "WARN", error: "ERROR", fatal: "FATAL", unknown: "ANY" }.freeze
+      LEVEL = SEVERITIES.keys.index(:info)
+
+      def initialize(io)
+        @io = io
+      end
+
+      SEVERITIES.each_with_index do |(name, label), severity|
+        define_method(name) do |message = nil, &block|
+          return true if severity < LEVEL
+
+          message = block.call if block
+          message = message.inspect unless message.is_a?(String)
+          @io.write(format("%s, [%s #%d] %5s -- openasn: %s\n", label[0], Time.now.strftime("%Y-%m-%dT%H:%M:%S.%6N"),
+                           Process.pid, label, message))
+          true
+        end
+      end
+    end
+
     # Where downloaded artifacts + Tier B overlays live. Default:
     # Rails.root/storage/openasn (survives deploys on most setups, and
     # storage/ is gitignored by Rails convention), else Dir.tmpdir/openasn.
@@ -189,8 +222,10 @@ module OpenASN
     def logger
       @logger ||= if defined?(Rails) && Rails.respond_to?(:logger) && Rails.logger
                     Rails.logger
-                  else
+                  elsif defined?(::Logger)
                     Logger.new($stdout, level: Logger::INFO, progname: "openasn")
+                  else
+                    FallbackLogger.new($stdout)
                   end
     end
 

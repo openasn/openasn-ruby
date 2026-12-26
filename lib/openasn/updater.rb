@@ -8,7 +8,8 @@ module OpenASN
   # The data refresh cycle (what OpenASN.update! / UpdateJob runs):
   #
   #   1. Canonical: GET {release_url}manifest.json (ETag-conditional).
-  #      When it changed, download each artifact, VERIFY ITS SHA-256
+  #      When it changed, or data_dir no longer holds what its own manifest
+  #      describes, download each artifact, VERIFY ITS SHA-256
   #      against the manifest, write to *.tmp, File.rename into place
   #      (atomic on POSIX — a crashed update can never leave a torn file),
   #      then write manifest.json LAST — it is the commit marker other
@@ -22,6 +23,8 @@ module OpenASN
   # the freshness probe). Never raises for "someone else is updating".
   class Updater
     CANONICAL_FILES = %w[openasn-ipv4.bin openasn-ipv6.bin openasn-orgs.bin].freeze
+    # Org names are optional richness; a release without the two artifacts is broken.
+    REQUIRED_FILES = (CANONICAL_FILES - %w[openasn-orgs.bin]).freeze
 
     def initialize(config, dataset)
       @config = config
@@ -51,9 +54,15 @@ module OpenASN
 
     def refresh_canonical(force:)
       state = read_state
+      # An ETag or a build id says the RELEASE has not changed, not that this
+      # data_dir still holds it. When the local files are gone or no longer
+      # match their manifest (the reader is already serving the seed), ask
+      # unconditionally and download again. Otherwise a pinned release, whose
+      # manifest never changes, answers 304 forever and never repairs itself.
+      local = intact_local_manifest unless force
       begin
         response = @http.get("#{@config.release_url}manifest.json",
-                             etag: force ? nil : state["manifest_etag"])
+                             etag: local ? state["manifest_etag"] : nil)
       rescue StandardError => e
         # No manifest, no update — but never crash the job: keep-last-good
         # is the contract (the seed or previous download keeps serving).
@@ -62,12 +71,16 @@ module OpenASN
         @logger.warn("openasn: manifest fetch failed (#{e.message}); keeping current data")
         return false
       end
-      return false if response == :not_modified
+      if response == :not_modified
+        repair_recipes(local) if local
+        return false
+      end
 
       manifest = JSON.parse(response.body)
-      if !force && manifest["build_id"] && manifest["build_id"] == current_local_build_id
+      if local && manifest["build_id"] && manifest["build_id"] == local["build_id"]
         # Same build re-served (ETag miss, mirror change…): record the new
-        # ETag, skip the downloads.
+        # ETag, skip the canonical downloads.
+        repair_recipes(local)
         write_state(state.merge("manifest_etag" => response.etag))
         return false
       end
@@ -78,7 +91,7 @@ module OpenASN
         # Manifest without a required artifact = upstream problem; orgs is
         # optional richness, the .bin artifacts are not.
         if meta.nil?
-          raise UpdateError, "release manifest is missing #{name}" unless name == "openasn-orgs.bin"
+          raise UpdateError, "release manifest is missing #{name}" if REQUIRED_FILES.include?(name)
 
           next
         end
@@ -104,17 +117,7 @@ module OpenASN
       end
       verified.each { |(tmp, final)| File.rename(tmp, final) }
 
-      # Also mirror the fetch-manifest so Tier B follows the release's
-      # current source list (falls back to the bundled copy when absent).
-      begin
-        fm = @http.get("#{@config.release_url}fetch-manifest.json").body
-        JSON.parse(fm) # only install valid JSON
-        tmp = File.join(@config.data_dir, "fetch-manifest.json.tmp")
-        File.write(tmp, fm)
-        File.rename(tmp, File.join(@config.data_dir, "fetch-manifest.json"))
-      rescue StandardError => e
-        @logger.warn("openasn: fetch-manifest refresh failed (#{e.message}); using previous/bundled copy")
-      end
+      refresh_recipes(by_name.dig("fetch-manifest.json", "sha256"))
 
       # Commit marker LAST: other processes treat manifest.json's mtime as
       # "new data is fully in place".
@@ -128,12 +131,56 @@ module OpenASN
       true
     end
 
-    def current_local_build_id
-      path = File.join(@config.data_dir, "manifest.json")
-      return nil unless File.exist?(path)
+    # The canonical update can succeed while the recipe request failed.
+    # Retry just that file, even when the server keeps returning 304.
+    def repair_recipes(manifest)
+      recipe = (manifest["files"] || []).find { |f| f["name"] == "fetch-manifest.json" }
+      expected = recipe && recipe["sha256"]
+      return if expected.to_s.empty?
 
-      JSON.parse(File.read(path))["build_id"]
-    rescue JSON::ParserError
+      path = File.join(@config.data_dir, "fetch-manifest.json")
+      return if File.file?(path) && Digest::SHA256.file(path).hexdigest == expected
+
+      refresh_recipes(expected)
+    rescue SystemCallError => e
+      @logger.warn("openasn: cannot check installed recipes (#{e.message})")
+    end
+
+    # This file determines which URLs Tier B may fetch. A release without
+    # a checksum for it keeps the previous or bundled copy. This can happen
+    # on older mirrors that only publish the canonical address files.
+    def refresh_recipes(expected)
+      return if expected.to_s.empty?
+
+      body = @http.get("#{@config.release_url}fetch-manifest.json").body
+      actual = Digest::SHA256.hexdigest(body)
+      unless actual == expected
+        raise IntegrityError, "fetch-manifest.json SHA-256 mismatch (expected #{expected[0, 12]}…, got #{actual[0, 12]}…)"
+      end
+      recipes = JSON.parse(body)
+      raise IntegrityError, "missing recipe list" unless recipes.is_a?(Hash) && recipes["sources"].is_a?(Array)
+
+      path = File.join(@config.data_dir, "fetch-manifest.json")
+      File.binwrite("#{path}.tmp", body)
+      File.rename("#{path}.tmp", path)
+    rescue StandardError => e
+      @logger.warn("openasn: fetch-manifest refresh failed (#{e.message}); using previous/bundled copy")
+    end
+
+    # Does data_dir still hold the install its own manifest.json describes?
+    # Both artifacts present, and every canonical file the manifest pins
+    # matching its checksum. A manifest without checksums (artifacts copied
+    # in by hand) has nothing to compare and counts as intact, as it does
+    # for the reader (Snapshot.verify_manifest_hashes!).
+    def intact_local_manifest
+      dir = @config.data_dir
+      manifest = JSON.parse(File.read(File.join(dir, "manifest.json")))
+      return unless REQUIRED_FILES.all? { |name| File.exist?(File.join(dir, name)) }
+
+      pinned = (manifest["files"] || []).map { |f| f["name"] }
+      Snapshot.verify_manifest_hashes!(manifest, (CANONICAL_FILES & pinned).to_h { |name| [name, File.join(dir, name)] })
+      manifest
+    rescue StandardError
       nil
     end
 

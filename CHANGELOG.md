@@ -7,8 +7,30 @@
 - Reject IPv4 strings ending in dots and strings with network masks in
   single address lookups. A mask used to silently change the address
   before classification.
+- A Ruby 4 bundle containing only OpenASN can now load the gem and log
+  warnings without installing the optional `logger` gem. Configured and
+  Rails loggers still take precedence.
+- Refreshed the complete bundled seed from build `2026-12-26T05:19:11Z`
+  (data commit `9c75ee4`, 405,545 IPv4 and 96,233 IPv6 ranges). The previous
+  development seed mixed an updated recipe list with the older release
+  manifest. That combination never shipped on RubyGems.
+- `OpenASN.update!` checks the recipe file against its SHA-256 in the release
+  manifest. A missing checksum, mismatched body or missing source list
+  leaves the previous or bundled recipes in place. The verified network
+  files can still be updated independently.
+- A matching ETag or build ID could prevent repair of damaged or missing
+  downloads indefinitely, especially on pinned releases. Updates now verify
+  the installed canonical files before reusing them. A missing or damaged
+  recipe file can be retried on its own even after an HTTP 304.
+- `OpenASN.data_stale_on_disk?` checks the downloaded dataset first. A newer
+  bundled seed no longer masks old installed data after a gem upgrade.
 
 ### Added
+
+- `rake seed:verify` validates the bundled file set, checksums, sizes, build
+  times and record counts offline. Gem builds run it automatically.
+  `rake seed:refresh` validates the complete download before installing it
+  and rejects older builds unless `OPENASN_SEED_ALLOW_OLDER=1` is set.
 
 - One warning per process when the dataset in use is the bundled seed and it
   is more than 7 days old (`Dataset::STALE_AFTER`). That state means no

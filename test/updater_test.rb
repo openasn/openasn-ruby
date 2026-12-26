@@ -21,12 +21,14 @@ class UpdaterTest < Minitest::Test
     @orgs = File.binread(@orgs_path)
     [@v4_path, @v6_path, @orgs_path].each { |p| File.delete(p) }
 
+    @recipes = JSON.generate({ schema_version: 1, sources: [] })
     @manifest = {
       format_version: 1, edition: "core", build_id: "2026-07-04T09:00:00Z",
       files: [
         { name: "openasn-ipv4.bin", sha256: Digest::SHA256.hexdigest(@v4), bytes: @v4.bytesize, records: 1 },
         { name: "openasn-ipv6.bin", sha256: Digest::SHA256.hexdigest(@v6), bytes: @v6.bytesize, records: 1 },
-        { name: "openasn-orgs.bin", sha256: Digest::SHA256.hexdigest(@orgs), bytes: @orgs.bytesize, records: 3 }
+        { name: "openasn-orgs.bin", sha256: Digest::SHA256.hexdigest(@orgs), bytes: @orgs.bytesize, records: 3 },
+        { name: "fetch-manifest.json", sha256: Digest::SHA256.hexdigest(@recipes), bytes: @recipes.bytesize, records: 0 }
       ]
     }.then { |h| JSON.generate(h) }
 
@@ -41,7 +43,16 @@ class UpdaterTest < Minitest::Test
     stub_request(:get, "#{RELEASE}openasn-ipv6.bin").to_return(status: 200, body: @v6)
     stub_request(:get, "#{RELEASE}openasn-orgs.bin").to_return(status: 200, body: @orgs)
     stub_request(:get, "#{RELEASE}fetch-manifest.json")
-      .to_return(status: 200, body: JSON.generate({ schema_version: 1, sources: [] }))
+      .to_return(status: 200, body: @recipes)
+  end
+
+  # Replace the recipe checksum to simulate a different release.
+  def stub_manifest_pinning_recipes!(sha256, build_id: nil)
+    manifest = JSON.parse(@manifest)
+    manifest["build_id"] = build_id if build_id
+    manifest["files"].find { |f| f["name"] == "fetch-manifest.json" }["sha256"] = sha256
+    stub_request(:get, "#{RELEASE}manifest.json")
+      .to_return(status: 200, body: JSON.generate(manifest), headers: { "ETag" => '"m-recipes"' })
   end
 
   def test_full_update_downloads_verifies_and_swaps
@@ -52,6 +63,7 @@ class UpdaterTest < Minitest::Test
     %w[openasn-ipv4.bin openasn-ipv6.bin openasn-orgs.bin manifest.json fetch-manifest.json].each do |f|
       assert File.exist?(File.join(@test_data_dir, f)), "missing #{f}"
     end
+    assert_equal @recipes, File.read(File.join(@test_data_dir, "fetch-manifest.json"))
     # And the live dataset serves the new data, orgs included:
     r = OpenASN.lookup("1.0.0.42")
     assert_equal :residential_isp, r.verdict
@@ -68,6 +80,32 @@ class UpdaterTest < Minitest::Test
       .with(headers: { "If-None-Match" => '"m1"' })
       .to_return(status: 304)
     assert_equal :unchanged, OpenASN.update!
+  end
+
+  def test_a_304_repairs_only_missing_recipes_after_a_failed_first_download
+    stub_release!
+    path = File.join(@test_data_dir, "fetch-manifest.json")
+    stub_request(:get, "#{RELEASE}fetch-manifest.json")
+      .to_return({ status: 200, body: "wrong release" }, { status: 200, body: @recipes })
+    assert_equal :updated, OpenASN.update!
+    refute File.exist?(path)
+
+    stub_request(:get, "#{RELEASE}manifest.json").with(headers: { "If-None-Match" => '"m1"' }).to_return(status: 304)
+    2.times { assert_equal :unchanged, OpenASN.update! }
+    assert_equal @recipes, File.read(path)
+    assert_requested(:get, "#{RELEASE}fetch-manifest.json", times: 2)
+    assert_requested(:get, "#{RELEASE}openasn-ipv4.bin", times: 1)
+  end
+
+  def test_same_build_repairs_a_damaged_recipe_file_without_redownloading_binaries
+    stub_release!
+    OpenASN.update!
+    path = File.join(@test_data_dir, "fetch-manifest.json")
+    File.write(path, "{}")
+
+    assert_equal :unchanged, OpenASN.update!
+    assert_equal @recipes, File.read(path)
+    assert_requested(:get, "#{RELEASE}openasn-ipv6.bin", times: 1)
   end
 
   def test_same_build_id_skips_downloads
@@ -96,6 +134,94 @@ class UpdaterTest < Minitest::Test
     # Previous artifact untouched:
     assert_equal good_v4, File.binread(File.join(@test_data_dir, "openasn-ipv4.bin"))
     assert_equal :residential_isp, OpenASN.lookup("1.0.0.42").verdict
+  end
+
+  # FORMAT.md "Integrity": the release manifest pins fetch-manifest.json
+  # like every other file, and this one decides which URLs the client fetches.
+  def test_release_without_a_recipe_checksum_never_fetches_unverified_urls
+    stub_release!
+    stub_manifest_pinning_recipes!(nil)
+
+    assert_equal :updated, OpenASN.update!
+    assert_not_requested(:get, "#{RELEASE}fetch-manifest.json")
+    refute File.exist?(File.join(@test_data_dir, "fetch-manifest.json"))
+  end
+
+  def test_a_pinned_recipe_file_must_still_contain_a_source_list
+    stub_release!
+    stub_manifest_pinning_recipes!(Digest::SHA256.hexdigest("{}"))
+    stub_request(:get, "#{RELEASE}fetch-manifest.json").to_return(status: 200, body: "{}")
+
+    assert_equal :updated, OpenASN.update!
+    refute File.exist?(File.join(@test_data_dir, "fetch-manifest.json"))
+  end
+
+  def test_a_fetch_manifest_the_release_manifest_does_not_pin_is_not_installed
+    stub_release!
+    OpenASN.update!
+    previous = File.read(File.join(@test_data_dir, "fetch-manifest.json"))
+
+    log = StringIO.new
+    configure { |c| c.logger = Logger.new(log) }
+    stub_request(:get, "#{RELEASE}fetch-manifest.json")
+      .to_return(status: 200, body: JSON.generate({ schema_version: 1, sources: [{ id: "from_another_build" }] }))
+    stub_manifest_pinning_recipes!(Digest::SHA256.hexdigest(previous), build_id: "2026-07-05T09:00:00Z")
+
+    # The artifacts are sound, so the canonical data still installs; only the
+    # recipes stay on the copy that was already there.
+    assert_equal :updated, OpenASN.update!
+    assert_equal "2026-07-05T09:00:00Z", OpenASN.dataset_info[:build_id]
+    assert_equal previous, File.read(File.join(@test_data_dir, "fetch-manifest.json"))
+    assert_includes log.string, "fetch-manifest.json SHA-256 mismatch"
+    refute File.exist?(File.join(@test_data_dir, "fetch-manifest.json.tmp"))
+  end
+
+  # An ETag or a build id says the RELEASE is unchanged, not that data_dir
+  # still holds it. A pinned release never changes, so before this the gem
+  # answered 304 -> :unchanged forever while every lookup came from the seed.
+  def test_unusable_local_artifacts_are_downloaded_again_when_the_release_is_unchanged
+    stub_release!
+    OpenASN.update!
+    File.binwrite(File.join(@test_data_dir, "openasn-ipv4.bin"), "torn")
+    OpenASN.dataset.reload!
+    assert_equal :seed, OpenASN.dataset_info[:origin]
+
+    stub_request(:get, "#{RELEASE}manifest.json").with(headers: { "If-None-Match" => '"m1"' }).to_return(status: 304)
+    assert_equal :updated, OpenASN.update!
+    assert_equal :data_dir, OpenASN.dataset_info[:origin]
+    assert_requested(:get, "#{RELEASE}openasn-ipv4.bin", times: 2)
+  end
+
+  def test_a_lost_org_sidecar_is_downloaded_again_when_the_release_is_unchanged
+    stub_release!
+    OpenASN.update!
+    File.delete(File.join(@test_data_dir, "openasn-orgs.bin"))
+
+    stub_request(:get, "#{RELEASE}manifest.json").with(headers: { "If-None-Match" => '"m1"' }).to_return(status: 304)
+    assert_equal :updated, OpenASN.update!
+    assert_equal "Fixture Residential ISP", OpenASN.lookup("1.0.0.42").as_org
+  end
+
+  def test_a_lost_local_manifest_is_downloaded_again_when_the_release_is_unchanged
+    stub_release!
+    OpenASN.update!
+    File.delete(File.join(@test_data_dir, "manifest.json"))
+
+    stub_request(:get, "#{RELEASE}manifest.json").with(headers: { "If-None-Match" => '"m1"' }).to_return(status: 304)
+    assert_equal :updated, OpenASN.update!
+    assert_equal "2026-07-04T09:00:00Z", OpenASN.dataset_info[:build_id]
+  end
+
+  # A manual install (artifacts copied in, manifest without checksums) has
+  # nothing to verify against and must keep skipping a build it already has.
+  def test_an_install_without_checksums_still_skips_a_build_it_already_has
+    FixtureData.install_canonical(@test_data_dir)
+    same_build = JSON.parse(@manifest).merge("build_id" => Time.at(FixtureData::BUILD_TS).utc.iso8601)
+    stub_request(:get, "#{RELEASE}manifest.json")
+      .to_return(status: 200, body: JSON.generate(same_build), headers: { "ETag" => '"m9"' })
+
+    assert_equal :unchanged, OpenASN.update!
+    assert_not_requested(:get, "#{RELEASE}openasn-ipv4.bin")
   end
 
   def test_manifest_fetch_failure_is_quiet_keep_stale_unless_forced
