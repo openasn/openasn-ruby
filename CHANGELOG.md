@@ -4,6 +4,23 @@
 
 ### Fixed
 
+- Conditional list requests now require the same parser, resolved URL,
+  mapping and verified files. A 304 checks the files again. Hostname
+  lists refresh DNS answers even when the document is unchanged.
+  Unsolicited 304s and partial downloads cannot mark a list fresh.
+- Validate a release with the reader before installing it and recover
+  damaged local files even when their checksums match. A release ETag
+  requires the recorded URL and manifest digest. New recipe pins take
+  effect even if the build ID is unchanged.
+- A running reader can keep an individual list during an interrupted
+  install while accepting changes to other lists. On a cold start,
+  readable mismatches get a warning and no claimed refresh time.
+  The integrity map distinguishes files served as found (`:mismatch`)
+  from an unusable list with no previous copy (`:omitted`).
+  See `OpenASN.dataset_info[:tier_b_integrity]` for the status by list.
+- A malformed name index, a missing release file or a newer overlay
+  schema is detected before use. Release installs finish their network
+  requests before replacing the canonical address files.
 - A Rails worker can now see a changed address list or organization table
   at its next five-minute check even when the core release is unchanged.
   A reader keeps serving the previous snapshot during an active reload.
