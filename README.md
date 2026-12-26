@@ -88,7 +88,9 @@ The generator creates `config/initializers/openasn.rb` with the defaults written
 
 The generator schedules updates at 04:12 UTC. The data build is scheduled for 03:17 UTC but can start late or skip publication. Check the build time after an update.
 
-**Not on Rails?** `OpenASN.lookup` works in any Ruby process. Call `OpenASN.update!` daily from cron or your scheduler.
+**Using OpenASN outside Rails**
+
+In a Ruby 4 Bundler app using OpenASN 0.3.1, add `gem "logger"` to your Gemfile before `require "openasn"`. The source revision includes a fallback logger. Run `OpenASN.update!` daily from cron or your scheduler.
 
 **Where the data lives outside Rails.** In the source revision the default is a per-user `openasn/ruby` directory under an absolute `$XDG_CACHE_HOME`, Windows `%LOCALAPPDATA%` or `~/.cache`. Set `OPENASN_DATA_DIR` to choose another location. A configured `data_dir` always wins, and Rails keeps its `storage/openasn` default. On 0.3.1 the default is the shared temporary folder, so set `config.data_dir` yourself. If you used that shared folder before, run one fresh update, because no files are imported from it. In a container, use a private persistent volume. If several language clients share one directory, let a single process update it, because their locking methods differ.
 
@@ -108,6 +110,8 @@ A daily update does not guarantee daily data. The data build publishes nothing o
 ## The API
 
 ### Lookup
+
+For the same input across Ruby, Python and JavaScript, pass a bare IPv4 or IPv6 address such as `8.8.8.8` or `2001:4860:4860::8888`. Leave out brackets, zone IDs, ports and prefix lengths. The clients differ in which extra forms they accept.
 
 ```ruby
 r = OpenASN.lookup("146.70.107.100")   # aliases: OpenASN.check, OpenASN.[]
@@ -377,6 +381,8 @@ In a test with the default settings on a Linux server on December 26, 2026, `upd
 - In this source revision, each process checks the release manifest and the enabled list revisions on the first lookup after five minutes. Workers that share a directory can pick up a list-only update even if the core release has not changed. A reader arriving during a reload uses the previous complete snapshot. For this behavior, use the same revision in both the updater and the workers.
 - When a refresh fails, the client keeps the last usable copy. For a loaded list, check `last_error` in `OpenASN.dataset_info[:tier_b_status]`. A worker can refresh the status of an unchanged list at the next check without rebuilding the address tables.
 - Each list has its own refresh interval in the recipe file (`cadence_hours`: 12 hours for Tor exits, 24 hours for most lists, a week for some), so a list is not refetched on every call.
+- If an early check fails, the first update at least 30 minutes later retries that list. Ordinary requests still run when due. For hostname lists, the 30-minute delay also applies to an overdue list so that repeated updates avoid resolving the entire list each time. This delay requires a verified local copy. Forced updates always run immediately.
+- For lists built from hostnames, a timeout or temporary resolution failure keeps the previous list and sets `last_error`, even when other names resolve. A resolver can return an empty array for a name with no addresses. The system resolver’s no-name and no-data responses also allow the remaining names to be used.
 
 Outbound fetches only speak **http and https**. Cross-host redirects to http(s) are followed, because GitHub release downloads require it. The source revision refuses a redirect to any other scheme (`file:`, `ftp:`, `data:`) at every hop. RubyGems 0.3.1 has no such check of its own. The gem does not filter destination addresses, so use egress controls if you need to restrict where the update job may connect.
 

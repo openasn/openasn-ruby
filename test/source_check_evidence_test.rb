@@ -350,7 +350,7 @@ class SourceCheckEvidenceTest < Minitest::Test
     assert_equal [{ id: "protonvpn", maps_to: "vpn", provider: "ProtonVPN", url: "https://example.org/protonvpn.txt",
                     fetched_at: fetched_at, first: "1.0.33.7", last: "1.0.33.7" }], e.tier_b
     assert_equal({ rule: :protonvpn, kind: :tier_b, provider: "ProtonVPN", url: "https://example.org/protonvpn.txt",
-                   fetched_at: fetched_at, note: "Tier B list fetched by this server from the original publisher" },
+                   fetched_at: fetched_at, note: "The Tier B list may come from an independent publisher" },
                  e.evidence.first)
     assert_equal %i[maps_to fetched_at records last_error], OpenASN.dataset_info[:tier_b_status][:protonvpn].keys
     refute_includes e.to_json, "SECRET"

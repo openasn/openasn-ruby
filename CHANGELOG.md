@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- Retry a failed check of an installed list after 30 minutes, even if
+  the next regular refresh is days away. Forced updates still run immediately.
+- Keep the last complete list when some hostnames fail to resolve.
+  Custom resolvers can return an empty array for a name with no address.
+- Cite the IPv6 source file for IPv6 matches and the stable download
+  page for lists whose file URL rotates. Explain that a third party can
+  publish a list that names a provider.
 - Conditional list requests now require the same parser, resolved URL,
   mapping and verified files. A 304 checks the files again. Hostname
   lists refresh DNS answers even when the document is unchanged.
