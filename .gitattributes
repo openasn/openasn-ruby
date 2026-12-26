@@ -1,0 +1,2 @@
+# These are exact release bytes. Checkout must preserve the manifest hashes.
+lib/openasn/data/seed/* -text

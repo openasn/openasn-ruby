@@ -66,6 +66,8 @@ and fetch yesterday's release.
 
 Not on Rails? `OpenASN.lookup` works anywhere Ruby ≥ 3.1 runs; schedule `OpenASN.update!` daily with cron/whenever.
 
+Outside Rails the default is a per-user `openasn/ruby` directory under an absolute `$XDG_CACHE_HOME`, Windows `%LOCALAPPDATA%` or `~/.cache`. Set `OPENASN_DATA_DIR` to choose another location. A configured `data_dir` always wins, and Rails keeps its existing `storage/openasn` default. If you used the old shared temporary folder, run one fresh update. No files are imported from it automatically. For a container use a private persistent volume. When sharing a directory with other language clients, use a single updater because their locking methods differ.
+
 ### Keeping the data fresh
 
 **Until an update succeeds, the gem answers from its bundled seed: a snapshot as old as the gem release you installed.** Lookups keep working and nothing errors, so a missing update is easy to miss. Check with `OpenASN.dataset_info[:origin]`: `:seed` means no update has run in your `data_dir` yet, and `built_at` shows how old the data is.
@@ -331,7 +333,7 @@ Every byte in the dataset is traceable. It is compiled nightly from:
 - CC0/MIT-licensed sources: [ipverse/as-metadata](https://github.com/ipverse/as-metadata), [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn) (X4B's own inputs only), [brianhama/bad-asn-list](https://github.com/brianhama/bad-asn-list) and Wikidata;
 - OpenASN's own curated corrections.
 
-Upstream license texts are SHA-256-pinned in CI, and every build records its full provenance in `manifest.json`. The dataset is CC0. The details, gates, and the "fetch ≠ redistribute" legal design live in the [data project README](https://github.com/openasn/openasn).
+Releases include source receipts in `manifest.json` and source terms in [ATTRIBUTION.md](https://github.com/openasn/openasn/blob/main/ATTRIBUTION.md). OpenASN dedicates its own database contributions to CC0. Keep upstream attribution and MIT notices with redistributed data. `OpenASN.update!` downloads and verifies the credit file whenever the release includes one. Optional overlays come separately from their providers under their own terms.
 
 The gem bundles a seed copy of that dataset. Its credits travel with it in [`lib/openasn/data/seed/ATTRIBUTION.md`](lib/openasn/data/seed/ATTRIBUTION.md). *This product utilizes data provided by RouteViews (www.routeviews.org). Use of this data is subject to the CC BY 4.0 license.*
 

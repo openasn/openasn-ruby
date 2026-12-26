@@ -40,7 +40,7 @@ module OpenASN
 
     # Where downloaded artifacts + Tier B overlays live. Default:
     # Rails.root/storage/openasn (survives deploys on most setups, and
-    # storage/ is gitignored by Rails convention), else Dir.tmpdir/openasn.
+    # storage/ is gitignored by Rails convention), else a per-user cache.
     # Heads-up for containerized deploys: put this on a persistent volume
     # or every boot starts from the bundled seed + a fresh download.
     attr_writer :data_dir
@@ -191,7 +191,7 @@ module OpenASN
       @data_dir ||= if defined?(Rails) && Rails.respond_to?(:root) && Rails.root
                       File.join(Rails.root.to_s, "storage", "openasn")
                     else
-                      File.join(Dir.tmpdir, "openasn")
+                      non_rails_data_dir
                     end
     end
 
@@ -235,6 +235,28 @@ module OpenASN
 
     def user_agent
       "openasn-ruby/#{VERSION} (+https://github.com/openasn/openasn)"
+    end
+
+    private
+
+    # A shared temporary path would allow another local account to choose
+    # our data and download recipes before the first update.
+    def non_rails_data_dir
+      explicit = ENV["OPENASN_DATA_DIR"]
+      return explicit unless explicit.to_s.empty?
+
+      cache = ENV["XDG_CACHE_HOME"]
+      cache = ENV["LOCALAPPDATA"] if !File.absolute_path?(cache.to_s) && File::ALT_SEPARATOR
+      return File.join(cache, "openasn", "ruby") if File.absolute_path?(cache.to_s)
+
+      home = Dir.home
+      return File.join(home, ".cache", "openasn", "ruby") if File.absolute_path?(home)
+
+      Dir.mktmpdir("openasn-")
+    rescue ArgumentError
+      # An unregistered container UID can have no home directory. Retain
+      # seed lookups and isolate any updates to this process.
+      Dir.mktmpdir("openasn-")
     end
   end
 end
