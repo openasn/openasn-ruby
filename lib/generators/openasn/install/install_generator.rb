@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails/generators/base"
+require "yaml"
 
 module Openasn
   module Generators
@@ -31,54 +32,66 @@ module Openasn
           return
         end
 
-        if File.read(File.expand_path(recurring, destination_root)).include?("OpenASN::UpdateJob")
-          say_status :identical, "#{recurring} already schedules OpenASN::UpdateJob", :blue
-          return
+        path = File.expand_path(recurring, destination_root)
+        previous = File.read(path)
+        updated = recurring_with_openasn_job(previous)
+        if updated == previous
+          say_status :identical, "#{recurring} already schedules OpenASN::UpdateJob in production", :blue
+        elsif updated
+          File.write(path, updated)
+          say_status :updated, "#{recurring} schedules OpenASN::UpdateJob in production", :green
+        else
+          say_status :skipped, "Kept #{recurring} unchanged. Add or check a production schedule for OpenASN::UpdateJob manually.", :yellow
         end
-
-        # 4:12am UTC: after the nightly data build (03:17 UTC) completes,
-        # off-hour to be kind to the Tier B upstreams.
-        recurring_path = File.expand_path(recurring, destination_root)
-        File.write(recurring_path, recurring_with_openasn_job(File.read(recurring_path)))
       end
 
       def display_post_install_message
         say ""
-        say "\tThe `openasn` gem has been successfully installed!", :green
+        say "OpenASN can now look up network types offline.", :green
+        say "  1. Review the list sources and storage path in config/initializers/openasn.rb."
+        say "  2. Install current data with bin/rails runner 'OpenASN.update!'"
+        say "  3. Check that your queue runs OpenASN::UpdateJob daily."
+        say "  4. Check OpenASN.dataset_info[:built_at] and [:origin] after the first update."
         say ""
-        say "OpenASN works out of the box: a data seed is bundled with the gem and"
-        say "refreshes itself daily via OpenASN::UpdateJob (data flows through GitHub"
-        say "Releases — never through gem updates)."
-        say ""
-        say "To complete the setup:"
-        say "  1. Review config/initializers/openasn.rb (defaults are production-ready)."
-        say "  2. Make sure a queue backend runs OpenASN::UpdateJob daily (done for you"
-        say "     if you use Solid Queue's recurring.yml)."
-        say "  3. Start in SHADOW MODE — log verdicts, block nothing:"
-        say ""
-        say "       # e.g. in your signups controller:"
-        say "       Rails.logger.info(openasn: OpenASN.lookup(request.remote_ip).to_h)"
-        say ""
-        say "     After a week or two of data, decide your own thresholds. Remember:"
-        say "     a residential verdict is absence of evidence, not proof of innocence,"
-        say "     and :relay/:cgnat/:mobile are real humans — never hard-block them.", :yellow
+        say "Start in shadow mode. Measure the effect on your users before changing access."
+        say "Use result.verdict for aggregate counts. The full result contains the IP address."
         say ""
       end
 
       private
 
+      # Preserve comments, anchors and other environments. Refuse an edit if
+      # we cannot prove what it changes. In particular never evaluate ERB.
       def recurring_with_openasn_job(contents)
-        production = contents.match(/^production:\s*$/)
-        return "#{contents.rstrip}\n\nproduction:\n#{indent(RECURRING_JOB, 2)}" unless production
+        return if contents.include?("<%") || YAML.parse_stream(contents).children.size > 1
 
-        insert_at = next_environment_index(contents, production.end(0)) || contents.length
-        "#{contents[0...insert_at].rstrip}\n\n#{indent(RECURRING_JOB, 2)}#{contents[insert_at..]}"
-      end
+        original = YAML.safe_load(contents, aliases: true) || {}
+        return unless original.is_a?(Hash)
 
-      def next_environment_index(contents, offset)
-        tail = contents[offset..]
-        match = tail.match(/\n(?=\S[^:\n]*:\s*$)/)
-        match && offset + match.begin(0)
+        production = original.fetch("production", {}) || {}
+        return unless production.is_a?(Hash)
+        return contents if production.values.any? { |job| job.is_a?(Hash) && job["class"] == "OpenASN::UpdateJob" }
+        return if production.key?("openasn_update")
+
+        lines = contents.lines
+        if original.key?("production")
+          headers = lines.each_index.select { |i| lines[i].match?(/\Aproduction:[ \t]*(?:&[\w-]+[ \t]*)?(?:#.*)?$/) }
+          return unless headers.size == 1
+
+          index = headers.first + 1
+          first = lines.drop(index).find { |line| !line.match?(/\A\s*(?:#|$)/) }
+          width = first && first[/\A +/]&.length
+          lines[index - 1] = lines[index - 1].chomp + "\n"
+          lines.insert(index, indent(RECURRING_JOB, width || 2))
+          updated = lines.join
+        else
+          updated = "#{contents.rstrip}\n\nproduction:\n#{indent(RECURRING_JOB, 2)}"
+        end
+
+        expected = original.merge("production" => production.merge(YAML.safe_load(RECURRING_JOB)))
+        updated if YAML.safe_load(updated, aliases: true) == expected
+      rescue Psych::Exception
+        nil
       end
 
       def indent(text, spaces)

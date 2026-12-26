@@ -9,6 +9,12 @@ Rake::TestTask.new(:test) do |t|
   t.test_files = FileList["test/**/*_test.rb"]
 end
 
+desc "Check a release against spotchecks.yml (set OPENASN_CONFORMANCE_DIR and OPENASN_CONFORMANCE_PANEL)"
+task :conformance do
+  require_relative "test/conformance"
+  OpenASNConformance.run
+end
+
 # The bundled seed is a slice of ONE official data release: its manifest.json
 # and the files that manifest pins, byte for byte (lib/openasn/seed.rb). So a
 # seed file is never edited by hand: a fix lands in the data repo and reaches
