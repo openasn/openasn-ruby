@@ -3,6 +3,7 @@
 require "json"
 require "socket"
 require "thread"
+require "time"
 require "timeout"
 
 module OpenASN
@@ -25,6 +26,10 @@ module OpenASN
     DEFAULT_DNS_THREADS = 16
     MAX_DNS_THREADS = 32
     DNS_TIMEOUT_SECONDS = 4
+    RETRY_AFTER_SECONDS = 30 * 60
+    DNS_NO_ADDRESS_CODES = %i[EAI_NONAME EAI_NODATA].filter_map do |name|
+      Socket.const_get(name) if Socket.const_defined?(name)
+    end.freeze
 
     # --- IANA special-purpose ("bogon") filter -------------------------------
     #
@@ -197,7 +202,7 @@ module OpenASN
 
     def refresh_source(source, force:)
       id = source["id"]
-      unless force || due?(id, source["cadence_hours"])
+      unless force || due?(id, source["cadence_hours"], resolve_hostnames: source["resolve_hostnames"])
         return false
       end
 
@@ -334,12 +339,25 @@ module OpenASN
       end
     end
 
-    def due?(id, cadence_hours)
-      last = @store.fetched_at(id)
-      return true unless last
+    def due?(id, cadence_hours, resolve_hostnames: false)
+      entry = @store.source_state(id)
+      return true unless entry["fetched_at"].is_a?(String)
+
+      now = Time.now
+      elapsed = now - Time.parse(entry["fetched_at"])
+      return true if elapsed.negative?
 
       cadence_hours = 24 unless cadence_hours.is_a?(Numeric)
-      (Time.now - last) >= cadence_hours * 3600 * 0.99 # 1% slack so daily jobs don't skip-drift
+      due = elapsed >= cadence_hours * 3600 * 0.99 # 1% scheduling slack
+      return due if entry["last_error"].nil?
+      return true if due && !resolve_hostnames
+
+      # An early failure can precede the next refresh by days. For hostname
+      # lists also pace overdue retries, which resolve every name again.
+      attempt = Time.iso8601(entry.fetch("last_attempt_at", "").to_s)
+      attempt > now || now - attempt >= RETRY_AFTER_SECONDS || !@store.intact?(id, entry)
+    rescue ArgumentError, TypeError
+      true # No usable timestamp to postpone a refresh.
     end
 
     def resolve_urls(source)
@@ -373,33 +391,49 @@ module OpenASN
       hosts.uniq!
       return direct if hosts.empty?
 
-      resolved = resolve_hosts(hosts, source)
+      resolved, unanswered = resolve_hosts(hosts, source)
+      if unanswered.positive?
+        raise UpdateError, "DNS lookups went unanswered for #{unanswered} of #{hosts.length} hostnames"
+      end
       @logger.info("openasn: tier B #{source['id']}: resolved #{resolved.length} IPs from #{hosts.length} hostnames")
       direct + resolved
     end
 
     def resolve_hosts(hosts, source)
-      threads = [[source["dns_threads"] || DEFAULT_DNS_THREADS, MAX_DNS_THREADS].min, hosts.length].min
+      wanted = source["dns_threads"]
+      wanted = DEFAULT_DNS_THREADS unless wanted.is_a?(Integer) && wanted.positive?
+      threads = [wanted, MAX_DNS_THREADS, hosts.length].min
       queue = Queue.new
       hosts.each { |host| queue << host }
+      queue.close
       resolved = []
+      unanswered = 0
       mutex = Mutex.new
 
       workers = threads.times.map do
         Thread.new do
           loop do
-            host = queue.pop(true)
+            host = queue.pop
+            break unless host
+
             ips = Timeout.timeout(DNS_TIMEOUT_SECONDS) { self.class.dns_resolver.call(host) }
             mutex.synchronize { resolved.concat(ips) }
-          rescue ThreadError
-            break
-          rescue StandardError
+          rescue StandardError => e
+            mutex.synchronize { unanswered += 1 } unless no_address?(e)
             next
           end
         end
       end
       workers.each(&:join)
-      resolved.uniq
+      [resolved.uniq, unanswered]
+    end
+
+    def no_address?(error)
+      return false unless error.is_a?(SocketError)
+      return DNS_NO_ADDRESS_CODES.include?(error.error_code) if error.respond_to?(:error_code)
+
+      # Ruby before 3.4 exposes the system error as text only.
+      error.message.match?(/name or service not known|no address associated|nodename nor servname provided/i)
     end
 
     def hostname?(token)

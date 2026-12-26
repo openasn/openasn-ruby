@@ -808,6 +808,49 @@ class TierBExecutorTest < Minitest::Test
     assert_requested(stub, times: 1)
   end
 
+  def test_failed_forced_check_retries_conditionally_after_thirty_minutes
+    now = Time.utc(2026, 12, 12, 18)
+    Time.stubs(:now).returns(now)
+    stub_request(:get, APPLE).to_return(status: 200, body: "1.0.30.0/24,US,,\n",
+                                        headers: { "ETag" => '"apple-1"' })
+    assert execute
+    store = OpenASN::OverlayStore.new(@test_data_dir)
+    before = store.source_state("apple_private_relay")
+
+    stub_request(:get, APPLE).to_return(status: 503)
+    refute execute
+    failed = store.source_state("apple_private_relay")
+    assert_match(/503/, failed["last_error"])
+    assert_equal before["fetched_at"], failed["fetched_at"]
+
+    check = stub_request(:get, APPLE).with(headers: { "If-None-Match" => '"apple-1"' }).to_return(status: 304)
+    Time.stubs(:now).returns(now + 1799)
+    refute execute(force: false)
+    assert_not_requested check
+    Time.stubs(:now).returns(now + 1800)
+    refute execute(force: false)
+    assert_requested check, times: 1
+    current = store.source_state("apple_private_relay")
+    assert_nil current["last_error"]
+    assert_equal before["revision"], current["revision"]
+    assert_equal (now + 1800).iso8601, current["fetched_at"]
+  end
+
+  def test_recent_failure_cannot_postpone_repair_or_hide_a_future_timestamp
+    now = Time.utc(2026, 12, 12, 18)
+    Time.stubs(:now).returns(now)
+    good = { status: 200, body: "1.0.30.0/24,US,,\n", headers: { "ETag" => '"good"' } }
+    stub_request(:get, APPLE).to_return(good, { status: 503 }, good)
+    assert execute
+    refute execute
+    File.binwrite(File.join(@test_data_dir, "overlays", "apple_private_relay-ipv6.bin"), "torn")
+    assert execute(force: false)
+    Time.stubs(:now).returns(now - 86400)
+    check = stub_request(:get, APPLE).with(headers: { "If-None-Match" => '"good"' }).to_return(status: 304)
+    refute execute(force: false)
+    assert_requested check, times: 1
+  end
+
   def test_not_modified_is_clean_keep_current_not_failure
     File.write(File.join(@test_data_dir, "fetch-manifest.json"), JSON.generate({
       schema_version: 1,
@@ -965,6 +1008,47 @@ class TierBExecutorTest < Minitest::Test
 
     assert execute
     assert_equal "Post Relay", OpenASN.lookup("1.0.30.10").provider
+  end
+
+  def test_unanswered_host_keeps_both_families_until_a_complete_response
+    old_resolver = OpenASN::TierB.dns_resolver
+    id = "apple_private_relay"
+    source = { id: id, url: APPLE, parser: "plain_cidr_per_line", maps_to: "relay",
+               resolve_hostnames: true, cadence_hours: 0 }
+    File.write(File.join(@test_data_dir, "fetch-manifest.json"), JSON.generate(sources: [source]))
+    stub_request(:get, APPLE).to_return(status: 200, body: "1.0.30.1\none.example.test\ntwo.example.test\n")
+    OpenASN::TierB.dns_resolver = ->(_) { ["1.0.31.9", "2a00:1450:4001::9"] }
+    assert execute
+    store = OpenASN::OverlayStore.new(@test_data_dir)
+    before = store.source_state(id)
+
+    OpenASN::TierB.dns_resolver = lambda do |host|
+      raise Timeout::Error if host == "two.example.test"
+
+      ["1.0.32.1"]
+    end
+    refute execute(force: false)
+    refute execute(force: false)
+    assert_requested :get, APPLE, times: 2 # the failed list is cooling down even when due
+    failed = store.source_state(id)
+    assert_match(/unanswered for 1 of 2/, failed["last_error"])
+    assert_equal before.values_at("revision", "fetched_at"), failed.values_at("revision", "fetched_at")
+    assert_equal :relay, OpenASN.lookup("2a00:1450:4001::9").verdict
+
+    OpenASN::TierB.dns_resolver = lambda do |host|
+      if host == "two.example.test"
+        error = SocketError.new("host unavailable")
+        error.define_singleton_method(:error_code) { Socket::EAI_NONAME }
+        raise error
+      end
+
+      ["1.0.32.1"]
+    end
+    assert execute
+    assert_nil store.source_state(id)["last_error"]
+    assert_equal 0, store.source_state(id)["records_ipv6"]
+  ensure
+    OpenASN::TierB.dns_resolver = old_resolver
   end
 
   def test_resolves_manifest_hostnames_when_explicitly_enabled

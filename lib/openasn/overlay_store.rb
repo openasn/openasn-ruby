@@ -261,6 +261,18 @@ module OpenASN
       Digest::SHA256.hexdigest("GET\n#{source['parser']}\n#{url}".encode(Encoding::UTF_8))
     end
 
+    # A refresh can only be deferred after a failure if every file still
+    # matches the stored entry. A damaged or unpinned copy needs repair.
+    def intact?(id, entry)
+      parts(entry).all? do |part|
+        digest = entry["sha256_#{part}"]
+        path = file_path(id, part)
+        digest.is_a?(String) && File.file?(path) && Digest::SHA256.file(path).hexdigest == digest
+      end
+    rescue SystemCallError
+      false
+    end
+
     # Check every file, including an empty family, before asking for a 304.
     def conditional_entry(source, identity: self.class.etag_for(source, source["url"]))
       return unless identity
@@ -325,16 +337,6 @@ module OpenASN
     def names_path(id) = file_path(id, :names)
 
     def parts(entry) = entry["maps_to"] == "as_org" ? %i[names] : %i[ipv4 ipv6]
-
-    def intact?(id, entry)
-      parts(entry).all? do |part|
-        digest = entry["sha256_#{part}"]
-        path = file_path(id, part)
-        digest.is_a?(String) && File.file?(path) && Digest::SHA256.file(path).hexdigest == digest
-      end
-    rescue SystemCallError
-      false
-    end
 
     def settled?(list) = !list.nil? && %i[verified unpinned].include?(list.integrity)
     def unsettled?(list) = !list.nil? && !settled?(list)

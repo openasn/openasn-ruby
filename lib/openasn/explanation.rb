@@ -149,9 +149,14 @@ module OpenASN
 
           recipe = recipes[entry.id] || {}
           { id: entry.id, maps_to: entry.maps_to, provider: entry.provider, role: entry.role,
-            url: recipe["url"] || recipe["urls"]&.first, fetched_at: snapshot.tier_b_status.dig(entry.id.to_sym, :fetched_at),
+            url: recipe_url(recipe, family), fetched_at: snapshot.tier_b_status.dig(entry.id.to_sym, :fetched_at),
             first: addr(family, hit[0]), last: addr(family, hit[1]) }.compact
         end
+      end
+
+      # Prefer the family's file. For a rotating download, cite the stable page.
+      def recipe_url(recipe, family)
+        (recipe["url_ipv6"] if family == :ipv6) || recipe["url"] || recipe["urls"]&.first || recipe["page_url"]
       end
 
       def dataset_for(snapshot, provenance)
@@ -169,7 +174,7 @@ module OpenASN
         end
         if (hit = tier_b.find { |t| t[:id] == name })
           return { rule: rule, kind: :tier_b, provider: hit[:provider], url: hit[:url], fetched_at: hit[:fetched_at],
-                   note: "Tier B list fetched by this server from the original publisher" }.compact
+                   note: "The Tier B list may come from an independent publisher" }.compact
         end
         if (file, note = OVERRIDE_RULES[rule])
           return { rule: rule, kind: :override, asn: result.asn, file: "data/overrides/#{file}",

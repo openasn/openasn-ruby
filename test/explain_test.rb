@@ -168,6 +168,34 @@ class ExplainTest < Minitest::Test
     assert_equal "https://example.org/protonvpn.txt", e.evidence.first[:url]
   end
 
+  def recipes(*sources) = File.write(File.join(@test_data_dir, "fetch-manifest.json"), JSON.generate(sources: sources))
+
+  def test_an_ipv6_hit_cites_the_recipes_ipv6_file_and_an_ipv4_hit_does_not
+    recipes({ id: "tor_exits", url: "https://lists.example/v4", url_ipv6: "https://lists.example/v6" },
+            { id: "protonvpn", url: "https://lists.example/v4", url_ipv6: "https://lists.example/v6" })
+
+    v6 = explain("2001:db8:4::5")
+    assert_equal "https://lists.example/v6", v6.tier_b.find { |t| t[:id] == "tor_exits" }[:url]
+    assert_equal "https://lists.example/v6", v6.evidence.find { |ev| ev[:rule] == :tor_exits }[:url]
+    assert_equal "https://lists.example/v4", explain("1.0.33.7").evidence.first[:url]
+
+    recipes({ id: "tor_exits", url: "https://lists.example/both" })
+    assert_equal "https://lists.example/both", explain("2001:db8:4::5").tier_b.first[:url]
+  end
+
+  def test_a_recipe_with_only_a_download_page_cites_that_page
+    page = "https://downloads.example/details.aspx?id=1"
+    recipes({ id: "protonvpn", resolver: "azure_download_page", page_url: page })
+    e = explain("1.0.33.7")
+    assert_equal [page, page], [e.tier_b.first[:url], e.evidence.first[:url]]
+
+    recipes({ id: "protonvpn", urls: ["https://lists.example/1", "https://lists.example/2"], page_url: page })
+    assert_equal "https://lists.example/1", explain("1.0.33.7").tier_b.first[:url]
+
+    recipes({ id: "protonvpn" })
+    refute explain("1.0.33.7").tier_b.first.key?(:url)
+  end
+
   def test_every_covering_tier_b_list_is_listed_not_only_the_winner
     e = explain("1.0.30.10") # relay overlay + canonical dc + hosting category
 
