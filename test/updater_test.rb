@@ -138,6 +138,28 @@ class UpdaterTest < Minitest::Test
     assert_equal :unchanged, OpenASN.update!
   end
 
+  def test_canonical_files_must_still_match_when_the_manifest_304_arrives
+    stub_release!
+    OpenASN.update!
+    stub_request(:get, "#{RELEASE}manifest.json").with(headers: { "If-None-Match" => '"m1"' }).to_return do
+      File.binwrite(File.join(@test_data_dir, "openasn-ipv6.bin"), "torn")
+      { status: 304 }
+    end
+    error = assert_raises(OpenASN::UpdateError) { OpenASN.update! }
+    assert_match(/304/, error.message)
+    assert_equal :data_dir, OpenASN.dataset_info[:origin]
+  end
+
+  def test_the_recipe_request_does_not_run_between_canonical_file_renames_and_the_marker
+    stub_release!
+    stub_request(:get, "#{RELEASE}fetch-manifest.json").to_return do
+      refute File.exist?(File.join(@test_data_dir, "openasn-ipv4.bin"))
+      { status: 200, body: @recipes }
+    end
+    assert_equal :updated, OpenASN.update!
+    assert_equal @v4, File.binread(File.join(@test_data_dir, "openasn-ipv4.bin"))
+  end
+
   def test_a_304_repairs_only_missing_recipes_after_a_failed_first_download
     stub_release!
     path = File.join(@test_data_dir, "fetch-manifest.json")
@@ -268,16 +290,158 @@ class UpdaterTest < Minitest::Test
     assert_equal "2026-07-04T09:00:00Z", OpenASN.dataset_info[:build_id]
   end
 
-  # A manual install (artifacts copied in, manifest without checksums) has
-  # nothing to verify against and must keep skipping a build it already has.
-  def test_an_install_without_checksums_still_skips_a_build_it_already_has
-    FixtureData.install_canonical(@test_data_dir)
-    same_build = JSON.parse(@manifest).merge("build_id" => Time.at(FixtureData::BUILD_TS).utc.iso8601)
-    stub_request(:get, "#{RELEASE}manifest.json")
-      .to_return(status: 200, body: JSON.generate(same_build), headers: { "ETag" => '"m9"' })
+  def test_a_manual_install_can_serve_lookups_but_a_refresh_establishes_its_pins
+    stub_release!
+    build_id = JSON.parse(@manifest).fetch("build_id")
+    [{}, { files: nil }, { files: [] }].each do |manual|
+      FixtureData.install_canonical(@test_data_dir)
+      path = File.join(@test_data_dir, "manifest.json")
+      File.write(path, JSON.generate(manual.merge(build_id: build_id)))
+      OpenASN.dataset.reload!
+      assert_equal :data_dir, OpenASN.dataset_info[:origin]
+      assert_equal :updated, OpenASN.update!
+      assert_equal @manifest, File.read(path)
+    end
+    assert_requested(:get, "#{RELEASE}openasn-ipv4.bin", times: 3)
+    assert_not_requested(:get, "#{RELEASE}manifest.json", headers: { "If-None-Match" => '"m1"' })
+  end
 
+  # What the reader refuses, the updater does not take for an install:
+  # a manifest that pins some files and not both artifacts.
+  def test_a_local_manifest_that_pins_files_but_not_both_artifacts_is_downloaded_again
+    stub_release!
+    OpenASN.update!
+    local = JSON.parse(@manifest)
+    pinned = local["files"].reject { |file| file["name"] == "openasn-ipv4.bin" }
+    File.write(File.join(@test_data_dir, "manifest.json"), JSON.generate(local.merge("files" => pinned)))
+    OpenASN.dataset.reload!
+    assert_equal :seed, OpenASN.dataset_info[:origin]
+
+    stub_request(:get, "#{RELEASE}manifest.json").with(headers: { "If-None-Match" => '"m1"' }).to_return(status: 304)
+    assert_equal :updated, OpenASN.update!
+    assert_equal :data_dir, OpenASN.dataset_info[:origin]
+    assert_requested(:get, "#{RELEASE}openasn-ipv4.bin", times: 2)
+    assert_not_requested(:get, "#{RELEASE}manifest.json", headers: { "If-None-Match" => '"m1"' })
+  end
+
+  def test_a_malformed_or_duplicated_file_list_fails_before_anything_is_changed
+    stub_release!
+    OpenASN.update!
+    installed = Dir.glob(File.join(@test_data_dir, "*")).select { |name| File.file?(name) }.sort.to_h { |name| [name, File.binread(name)] }
+    WebMock.reset!
+    good = JSON.parse(@manifest)
+    [good.merge("files" => nil), good.merge("files" => []), good.merge("files" => good["files"] + [good["files"].first]),
+     good.merge("files" => good["files"] + [7]), good.merge("files" => good["files"].map { |file| file.except("name") }),
+     good.merge("files" => good["files"].drop(1)), good.except("files"), [good]].each do |manifest|
+      stub_request(:get, "#{RELEASE}manifest.json")
+        .to_return(status: 200, body: JSON.generate(manifest.is_a?(Hash) ? manifest.merge("build_id" => "another build") : manifest))
+      assert_raises(OpenASN::UpdateError, manifest.inspect[0, 80]) { OpenASN.update!(force: true) }
+    end
+    assert_not_requested(:get, /openasn-ipv|openasn-orgs|fetch-manifest/)
+    current = Dir.glob(File.join(@test_data_dir, "*")).select { |name| File.file?(name) }.sort.to_h { |name| [name, File.binread(name)] }
+    assert_equal installed, current
+    assert_empty Dir.glob(File.join(@test_data_dir, ".openasn-*"))
+    assert_equal :data_dir, OpenASN.dataset_info[:origin]
+  end
+
+  def installed_bytes
+    Dir.children(@test_data_dir).sort.to_h do |name|
+      path = File.join(@test_data_dir, name)
+      [name, File.file?(path) ? File.binread(path) : :directory]
+    end
+  end
+
+  def test_an_unsupported_release_with_matching_checksums_cannot_replace_the_installed_one
+    stub_release!
+    OpenASN.update!
+    before = installed_bytes
+    [
+      ["openasn-ipv4.bin", @v4.dup.tap { |file| file.setbyte(4, 2) }],
+      ["openasn-ipv6.bin", @v6.dup.tap { |file| file.setbyte(5, 5) }],
+      ["openasn-ipv4.bin", @v6],
+      ["openasn-ipv6.bin", @v4],
+      ["openasn-ipv4.bin", @v4[0, 7]],
+      ["openasn-ipv6.bin", @v6[0...-1]],
+      ["openasn-orgs.bin", @orgs[0...-1]],
+      ["openasn-orgs.bin", @orgs.dup.tap { |file| file.setbyte(-1, 255) }]
+    ].each do |name, bytes|
+      stub_release!
+      changed = JSON.parse(@manifest)
+      changed.fetch("files").find { |f| f["name"] == name }["sha256"] = Digest::SHA256.hexdigest(bytes)
+      stub_request(:get, "#{RELEASE}manifest.json").to_return(status: 200, body: JSON.generate(changed))
+      stub_request(:get, "#{RELEASE}#{name}").to_return(status: 200, body: bytes)
+      error = assert_raises(OpenASN::UpdateError) { OpenASN.update! }
+      assert_match(/cannot load/, error.message)
+      assert_equal before, installed_bytes
+      assert_equal :residential_isp, OpenASN.lookup("1.0.0.42").verdict
+    end
+  end
+
+  def test_a_pinned_but_unreadable_local_file_is_repaired
+    stub_release!
+    OpenASN.update!
+    bytes = @v6[0, 9]
+    changed = JSON.parse(@manifest)
+    changed["files"][1]["sha256"] = Digest::SHA256.hexdigest(bytes)
+    path = File.join(@test_data_dir, "openasn-ipv6.bin")
+    File.binwrite(path, bytes)
+    File.write(File.join(@test_data_dir, "manifest.json"), JSON.generate(changed))
+    assert_equal :updated, OpenASN.update!
+    assert_equal @v6, File.binread(path)
+    assert_not_requested(:get, "#{RELEASE}manifest.json", headers: { "If-None-Match" => '"m1"' })
+  end
+
+  def test_a_same_build_recipe_change_becomes_the_new_committed_release
+    stub_release!
+    OpenASN.update!
+    recipes = @recipes + "\n"
+    stub_request(:get, "#{RELEASE}fetch-manifest.json").to_return(status: 200, body: recipes)
+    stub_manifest_pinning_recipes!(Digest::SHA256.hexdigest(recipes))
+    assert_equal :updated, OpenASN.update!
+    assert_equal recipes, File.binread(File.join(@test_data_dir, "fetch-manifest.json"))
+    manifest = JSON.parse(File.read(File.join(@test_data_dir, "manifest.json")))
+    assert_equal Digest::SHA256.hexdigest(recipes), manifest["files"].last["sha256"]
+  end
+
+  def test_a_release_etag_is_bound_to_the_url_and_to_the_installed_manifest
+    stub_release!
+    OpenASN.update!
+    url = "https://mirror.example/archive/"
+    configure { |c| c.release_url = url }
+    stub_request(:get, "#{url}manifest.json")
+      .to_return(status: 200, body: @manifest, headers: { "ETag" => '"mirror"' })
     assert_equal :unchanged, OpenASN.update!
-    assert_not_requested(:get, "#{RELEASE}openasn-ipv4.bin")
+    assert_not_requested(:get, "#{url}manifest.json", headers: { "If-None-Match" => '"m1"' })
+    path = File.join(@test_data_dir, "manifest.json")
+    File.write(path, @manifest + "\n")
+    assert_equal :unchanged, OpenASN.update!
+    assert_not_requested(:get, "#{url}manifest.json", headers: { "If-None-Match" => '"mirror"' })
+    stub_request(:get, "#{url}manifest.json").with(headers: { "If-None-Match" => '"mirror"' }).to_return(status: 304)
+    assert_equal :unchanged, OpenASN.update!
+    assert_requested(:get, "#{url}manifest.json", headers: { "If-None-Match" => '"mirror"' }, times: 1)
+    refute_includes File.read(File.join(@test_data_dir, "update-state.json")), url
+  end
+
+  def test_invalid_utf8_in_the_release_marker_is_an_update_error
+    stub_release!
+    OpenASN.update!
+    before = installed_bytes
+    broken = @manifest.b.sub("core", "\xff".b)
+    stub_request(:get, "#{RELEASE}manifest.json").to_return(status: 200, body: broken)
+    assert_raises(OpenASN::UpdateError) { OpenASN.update! }
+    assert_equal before, installed_bytes
+  end
+
+  def test_a_200_cannot_confirm_files_changed_during_the_request
+    stub_release!
+    OpenASN.update!
+    path = File.join(@test_data_dir, "openasn-ipv4.bin")
+    stub_request(:get, "#{RELEASE}manifest.json").to_return do
+      File.binwrite(path, @v4[0...-1])
+      { status: 200, body: @manifest, headers: { "ETag" => '"m1"' } }
+    end
+    assert_equal :updated, OpenASN.update!
+    assert_equal @v4, File.binread(path)
   end
 
   def test_manifest_fetch_failure_is_quiet_keep_stale_unless_forced

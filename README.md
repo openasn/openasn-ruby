@@ -40,9 +40,9 @@ The data comes from the open [OpenASN dataset](https://github.com/openasn/openas
 
 ## Which version has what
 
-As of December 26, 2026, the latest [RubyGems release](https://rubygems.org/gems/openasn) is **0.3.1**. The repository already reports `0.4.0`, which has not been published to RubyGems. The examples below use [the tested source revision](https://github.com/openasn/openasn-ruby/commit/bf09eccbbc2d38d50df6694f45f854e20e2625b5). See [the website’s installation guide](https://openasn.com/developers#ruby) for the revision deployed there.
+As of December 26, 2026, the latest [RubyGems release](https://rubygems.org/gems/openasn) is **0.3.1**. The repository already reports `0.4.0`, which has not been published to RubyGems. The examples below use [the tested source revision](https://github.com/openasn/openasn-ruby/commit/a4242ccbedf2446a38e3a789e819489bb0ef5eb6). See [the website’s installation guide](https://openasn.com/developers#ruby) for the revision deployed there.
 
-| | RubyGems 0.3.1 | Source revision `bf09ecc` |
+| | RubyGems 0.3.1 | Source revision `a4242cc` |
 |---|---|---|
 | `lookup`, `try_lookup`, `label`, `flag_names`, `to_h`, `update!`, `dataset_info`, the Rack middleware, the install generator, `UpdateJob` | Yes | Yes |
 | `OpenASN.explain` | No | Yes |
@@ -73,7 +73,7 @@ To use the explanation API, the shared-worker refresh fix and the current genera
 ```ruby
 # Gemfile
 gem "openasn", github: "openasn/openasn-ruby",
-               ref: "bf09eccbbc2d38d50df6694f45f854e20e2625b5"
+               ref: "a4242ccbedf2446a38e3a789e819489bb0ef5eb6"
 ```
 
 Install the bundle and initialize a Rails app.
@@ -379,6 +379,32 @@ In a test with the default settings on a Linux server on December 26, 2026, `upd
 - Each list has its own refresh interval in the recipe file (`cadence_hours`: 12 hours for Tor exits, 24 hours for most lists, a week for some), so a list is not refetched on every call.
 
 Outbound fetches only speak **http and https**. Cross-host redirects to http(s) are followed, because GitHub release downloads require it. The source revision refuses a redirect to any other scheme (`file:`, `ftp:`, `data:`) at every hop. RubyGems 0.3.1 has no such check of its own. The gem does not filter destination addresses, so use egress controls if you need to restrict where the update job may connect.
+
+### Did the last list refresh work?
+
+```ruby
+info = OpenASN.dataset_info
+info[:tier_b_integrity][:apple_private_relay] # :verified after a successful update
+info[:tier_b_status][:apple_private_relay]    # last success, record counts and last error
+```
+
+A list check compares the actual bytes loaded with the local checksums in `overlays/state.json`. This tells you whether a list agrees with its last saved version. It cannot establish who published the addresses or whether a particular user is using that service.
+
+| Value | What the process serves |
+|---|---|
+| `:verified` | All files for this list match the saved checksums, including an empty address family. Check `last_error` separately to see whether a newer fetch failed. |
+| `:unpinned` | An older client saved the list without checksums. The updater downloads it in full when it is next due. |
+| `:retained` | This process kept the previous complete list and its last known check time because the stored files or their entry became unusable. Other lists and a valid new release can still load. |
+| `:mismatch` | No confirmed copy was available. This process serves structurally valid files with a warning and a nil check time. It can follow a later usable replacement. |
+| `:omitted` | The files were missing or structurally unusable and there was no complete copy to keep. This list has no row in `tier_b_status`. |
+
+A load checks each list against its entry and retries only the lists still in doubt, up to twice. An interrupted writer and an older updater that preserved unknown checksum fields can look alike. On a cold start, a mismatch can mean IPv4 and IPv6 files from different updates. Check the integrity map before relying on such a list. Run the same revision in workers and update jobs, with one writer per directory.
+
+When just the last check time moves, a worker hashes the files of the affected verified list before using the new time. An unchanged marker costs no list file reads. A worker that already has a confirmed copy can keep that copy while an older updater writes unverified files. Only an explicit removal drops the list from a running worker.
+
+A conditional GET requires matching local files and an ETag for the same parser and resolved URL. The client also checks the mapping, role and provider. An older entry without a request digest gets a full response when next due. Lists assembled from several URLs, fetched by POST or built from DNS answers always need a fresh response. The updater verifies local files again after HTTP 304. If a repair cannot wait, `OpenASN.update!(force: true)` requests the release and enabled lists in full. An unknown list schema requires a compatible client. A successful write can recover a damaged marker by saving its old bytes as `overlays/state.json.invalid` and preserving usable entries.
+
+The updater stages a release on the destination filesystem. It verifies checksums, both address families and the name index before moving any canonical file. It commits `manifest.json` last. Each rename is atomic. If the process stops between renames, the reader can keep a previously loaded release and the next update repairs the files. A manually copied pair without pins remains readable, and the next update installs a checked release. A changed recipe checksum also takes effect when the publisher reuses a build ID.
 
 ### Rack middleware (optional)
 

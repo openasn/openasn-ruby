@@ -143,6 +143,26 @@ class HttpClientTest < Minitest::Test
     assert_equal :not_modified, @client.get("https://source.example/list.txt", etag: '"e1"')
   end
 
+  def test_a_304_requires_a_validator_on_the_final_request
+    url = "https://source.example/list"
+    stub_request(:get, url).to_return(status: 304)
+    [nil, "", " ", 1].each do |etag|
+      error = assert_raises(OpenASN::IntegrityError) { @client.get(url, etag: etag) }
+      assert_match(/304/, error.message)
+    end
+    stub_request(:get, url).to_return(status: 302, headers: { "Location" => "/download" })
+    stub_request(:get, "https://source.example/download").to_return(status: 304)
+    assert_raises(OpenASN::IntegrityError) { @client.get(url, etag: '"original"') }
+  end
+
+  def test_a_partial_list_never_replaces_the_whole_list
+    url = "https://source.example/list"
+    stub_request(:get, url).to_return(status: 206, body: "1.0.2.0/24")
+    stub_request(:post, url).to_return(status: 206, body: "1.0.2.0/24")
+    assert_raises(OpenASN::UpdateError) { @client.get(url) }
+    assert_raises(OpenASN::UpdateError) { @client.post_form(url, {}) }
+  end
+
   def test_redirect_loop_is_bounded
     stub_request(:get, "https://source.example/loop")
       .to_return(status: 302, headers: { "Location" => "https://source.example/loop" })

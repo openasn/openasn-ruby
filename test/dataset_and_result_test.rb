@@ -36,6 +36,56 @@ class DatasetTest < Minitest::Test
     assert_equal :seed, OpenASN.dataset_info[:origin]
   end
 
+  def manifest_path = File.join(@test_data_dir, "manifest.json")
+
+  # Artifacts copied in by hand beside a manifest that pins nothing: there
+  # is nothing to compare them with, and they are served as they parse.
+  def test_a_manual_install_whose_manifest_pins_nothing_is_served
+    FixtureData.install_canonical(@test_data_dir)
+    build = { format_version: 1, edition: "core", build_id: "a manual install" }
+    [build, build.merge(files: nil), build.merge(files: [])].each do |manifest|
+      File.write(manifest_path, JSON.generate(manifest))
+      OpenASN.dataset.reload!
+      assert_equal :data_dir, OpenASN.dataset_info[:origin], manifest.inspect
+      assert_equal "a manual install", OpenASN.dataset_info[:build_id]
+      assert_equal "Fixture Residential ISP", OpenASN.lookup("1.0.0.42").as_org
+    end
+  end
+
+  def test_a_manifest_that_pins_something_must_pin_both_artifacts_and_be_well_formed
+    FixtureData.install_canonical(@test_data_dir)
+    sha = ->(name) { Digest::SHA256.file(File.join(@test_data_dir, name)).hexdigest }
+    v4 = { name: "openasn-ipv4.bin", sha256: sha.call("openasn-ipv4.bin") }
+    v6 = { name: "openasn-ipv6.bin", sha256: sha.call("openasn-ipv6.bin") }
+    log = capture_log
+    File.write(manifest_path, JSON.generate({ build_id: "pinned", files: [v4, v6] }))
+    assert_equal :data_dir, OpenASN.dataset_info[:origin]
+
+    { [{ name: "openasn-orgs.bin", sha256: sha.call("openasn-orgs.bin") }] => "missing checksum for openasn-ipv4.bin",
+      [v4] => "missing checksum for openasn-ipv6.bin",
+      [v4, v6, v4] => "duplicate manifest file",
+      [v4, nil] => "invalid manifest file list",
+      [v4, { sha256: v6[:sha256] }] => "invalid manifest file list",
+      "openasn-ipv4.bin" => "invalid manifest file list",
+      { "openasn-ipv4.bin" => v4[:sha256] } => "invalid manifest file list" }.each do |files, problem|
+      File.write(manifest_path, JSON.generate({ build_id: "pinned", files: files }))
+      OpenASN.dataset.reload!
+      assert_equal :seed, OpenASN.dataset_info[:origin], files.inspect
+      assert_includes log.string, "#{problem}); falling back to bundled seed"
+    end
+  end
+
+  def test_a_manifest_that_is_not_an_object_falls_back_to_the_seed_and_says_why
+    FixtureData.install_canonical(@test_data_dir)
+    log = capture_log
+    ["[]", "7", '"text"', "null"].each do |body|
+      File.write(manifest_path, body)
+      OpenASN.dataset.reload!
+      assert_equal :seed, OpenASN.dataset_info[:origin], body
+    end
+    assert_equal 4, log.string.scan("manifest.json is not a release manifest); falling back to bundled seed").size
+  end
+
   def test_reload_under_concurrent_lookups_is_safe
     FixtureData.install_canonical(@test_data_dir)
     OpenASN.eager_load!
