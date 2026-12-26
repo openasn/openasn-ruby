@@ -127,6 +127,38 @@ Common examples:
 - `bad_asn?` is not an accusation and not a verdict. It means the ASN appears in `brianhama/bad-asn-list`, a curated MIT-licensed hosting/cloud/colo ASN list. When that signal decides classification, `sources` includes `:asn_bad_asn`.
 - `:residential_isp` means "known eyeball ISP, no stronger infrastructure signal found." It does **not** mean "safe user."
 
+### Explaining a verdict: `OpenASN.explain`
+
+`OpenASN.explain(ip)` returns the same `Result` plus the evidence behind it,
+for pages and APIs that show their work:
+
+```ruby
+e = OpenASN.explain("2a01:300::10")
+e.result.verdict     # => :vpn (always identical to OpenASN.lookup)
+e.network            # => { first: "2a01:300::", last: "2a01:307:ffff:...", cidrs: ["2a01:300::/29"], asn: 9009 }
+e.overlays           # canonical vpn/dc ranges covering the IP, even when they did not decide
+e.tier_b             # every Tier B list covering the IP: id, provider, recipe url, this server's fetched_at, range
+e.dataset            # build_id, built_at, origin, data_repo_commit, pipeline_repo_commit, routeviews_rib_slot_utc
+e.evidence           # one entry per rule in result.sources:
+# => [{ rule: :asn_vpn_provider, kind: :override, asn: 9009, file: "data/overrides/vpn_provider.txt",
+#       file_url: "https://github.com/openasn/openasn/blob/<data_repo_commit>/data/overrides/vpn_provider.txt", ... }]
+e.to_h / e.to_json
+```
+
+Evidence kinds: `:special_range` (IANA registry), `:tier_b` (recipe URL and
+fetch time), `:override` (our sourced line lives in that file, pinned to the
+data commit the build was made from; search it for the ASN), `:upstream`
+(the source, licence and fetch time from the build's `manifest.json`; for
+category rules it also links `corrections.yml` and `eyeball_confirm.txt`,
+which override upstream when they list the ASN). `network` is the artifact's
+base record covering the IP, so adjacent announcements with the same ASN and
+flags appear merged.
+
+`explain` is for a result page, not a request hot path: it allocates far
+more than `lookup`, and `lookup` is unchanged. It cannot name the exact line
+of an override file, because the artifact carries the bits a line produces,
+not the line.
+
 ### Verdict cheat sheet
 
 | Verdict | Meaning | Confidence | Advice |

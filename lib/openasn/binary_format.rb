@@ -61,6 +61,14 @@ module OpenASN
       end
     end
 
+    # Inverse of pack_addr; the byte length says the family.
+    def unpack_addr(bytes)
+      return bytes.unpack1("N") if bytes.bytesize == 4
+
+      hi, lo = bytes.unpack("Q>Q>")
+      (hi << 64) | lo
+    end
+
     # Parse a full OASN artifact into its layers.
     # -> { family:, build_ts:, base: BaseLayer, vpn: OverlayLayer, dc: OverlayLayer, relay: OverlayLayer }
     def parse_artifact(bytes, mode: :packed)
@@ -135,6 +143,28 @@ module OpenASN
         end
         nil
       end
+
+      # -> [start, end, asn, flags] | nil. The record #find matched, with its
+      # bounds: for OpenASN.explain, off the lookup hot path (which is why
+      # #find above is left untouched rather than built on this).
+      def find_range(ip_int)
+        key = BinaryFormat.pack_addr(ip_int, @family)
+        lo = 0
+        hi = @count - 1
+        while lo <= hi
+          mid = (lo + hi) / 2
+          off = mid * @rec
+          if key < @bytes[off, @asz]
+            hi = mid - 1
+          elsif key > @bytes[off + @asz, @asz]
+            lo = mid + 1
+          else
+            return [BinaryFormat.unpack_addr(@bytes[off, @asz]), BinaryFormat.unpack_addr(@bytes[off + @asz, @asz]),
+                    *@bytes[off + 2 * @asz, 6].unpack("Nn")]
+          end
+        end
+        nil
+      end
     end
 
     # Arrays mode: unpack once into parallel Integer arrays. Measured on
@@ -168,6 +198,13 @@ module OpenASN
         return nil unless i && ip_int <= @ends[i]
 
         [@asns[i], @flags[i]]
+      end
+
+      def find_range(ip_int)
+        i = bsearch_le(@starts, ip_int)
+        return nil unless i && ip_int <= @ends[i]
+
+        [@starts[i], @ends[i], @asns[i], @flags[i]]
       end
 
       private
@@ -228,6 +265,27 @@ module OpenASN
         end
         false
       end
+
+      # -> [start, end] of the range covering ip_int | nil (explain path).
+      def range_at(ip_int)
+        return nil if @count.zero?
+
+        key = BinaryFormat.pack_addr(ip_int, @family)
+        lo = 0
+        hi = @count - 1
+        while lo <= hi
+          mid = (lo + hi) / 2
+          off = mid * @rec
+          if key < @bytes[off, @asz]
+            hi = mid - 1
+          elsif key > @bytes[off + @asz, @asz]
+            lo = mid + 1
+          else
+            return [BinaryFormat.unpack_addr(@bytes[off, @asz]), BinaryFormat.unpack_addr(@bytes[off + @asz, @asz])]
+          end
+        end
+        nil
+      end
     end
 
     class ArraysOverlay
@@ -262,6 +320,22 @@ module OpenASN
           end
         end
         false
+      end
+
+      def range_at(ip_int)
+        lo = 0
+        hi = @count - 1
+        while lo <= hi
+          mid = (lo + hi) / 2
+          if ip_int < @starts[mid]
+            hi = mid - 1
+          elsif ip_int > @ends[mid]
+            lo = mid + 1
+          else
+            return [@starts[mid], @ends[mid]]
+          end
+        end
+        nil
       end
     end
 

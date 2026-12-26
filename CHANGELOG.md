@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `OpenASN.explain(ip)` -> `OpenASN::Explanation`: the same `Result` as
+  `lookup`, plus the matched base range (with its CIDR cover), every
+  canonical and Tier B overlay covering the IP, the build that answered
+  (build id, data and pipeline commits, RouteViews RIB slot from
+  `manifest.json`), and per rule in `sources` where its evidence lives.
+  Off the hot path; `lookup`, `Result` and `Result#to_h` are unchanged.
+- `Snapshot#provenance`, `BaseLayer#find_range`, `OverlayLayer#range_at`
+  (readers used by `explain`).
+
 ## [0.4.0] - 2026-10-02
 
 The agent-web release: OpenASN can now answer "this hosting IP is Googlebot"
